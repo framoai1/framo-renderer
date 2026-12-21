@@ -15,3 +15,4 @@ try {
   const j = await r.json().catch(() => ({}));
   await status({ status: 'done', progress: 100, resultUrl: j.url });
 } catch (e) { await status({ status: 'failed', progress: 0, error: String(e.message || e).slice(0, 300) }); process.exit(1); }
+process.exit(0);
