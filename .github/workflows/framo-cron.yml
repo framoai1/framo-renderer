@@ -1,0 +1,11 @@
+name: framo-cron
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: curl -fsS -m 90 -X POST "https://framo-app-bm7.pages.dev/api/cron/tick" -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" -o /dev/null -w "%{http_code}\n" || true
