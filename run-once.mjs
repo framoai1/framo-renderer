@@ -13,7 +13,7 @@ try {
   console.log('job', job.jobId);
   await status({ status: 'rendering', progress: 1 });
   const out = 'out/' + job.jobId + '.mp4'; fs.mkdirSync('out', { recursive: true });
-  await renderFile(job.spec, out, () => {}, { ttsUrl: job.ttsUrl });
+  await renderFile(job.spec, out, () => {}, { ttsUrl: job.ttsUrl, assetUrl: job.assetUrl, layoutUrl: job.layoutUrl });
   console.log('rendered', fs.statSync(out).size, 'bytes');
   const r = await post(job.uploadUrl, fs.readFileSync(out), 'video/mp4', 120e3);
   if (!r || !r.ok) throw new Error('upload failed ' + (r && r.status));

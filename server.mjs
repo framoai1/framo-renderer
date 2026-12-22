@@ -85,6 +85,63 @@ function buildAss2(spec, W, H, th, times) {
   L.push(`Dialogue: 2,${assTime(Math.max(0, T - 2.2))},${assTime(T)},End,,0,0,0,,{\\fad(300,0)}Follow for more`);
   return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${W}\nPlayResY: ${H}\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n${st.join('\n')}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${L.join('\n')}\n`;
 }
+
+// ---- v3 (22 Dec owner): copy a design exactly + real copyright-free pictures/footage.
+// Design mode: the design frame (from a Drive design video/image or a link) is the background plate, so logo, header,
+// borders, footer and follow strip stay exactly as designed. Each scene's picture/clip goes inside the design's media box,
+// the old headline area is painted over and the new headline is written there (Urdu in Noto Nastaliq).
+const UA = { 'user-agent': 'FramoRenderer/1.0 (https://framo-app-bm7.pages.dev)' };
+async function getJson(url, ms = 20e3, opt = {}) { try { const r = await fetch(url, { ...opt, headers: { ...UA, ...(opt.headers || {}) }, signal: AbortSignal.timeout(ms) }); return r.ok ? await r.json() : null; } catch (_) { return null; } }
+const shortQ = (t) => String(t || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length > 2).slice(0, 6).join(' ');
+async function commonsImage(q, file, W) {   // Wikimedia Commons: free-licence real photos (no key needed)
+  const u = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=' + Math.min(1600, W * 1.3 | 0) + '&gsrsearch=' + encodeURIComponent(q + ' filetype:bitmap');
+  const j = await getJson(u); const pages = Object.values((j && j.query && j.query.pages) || {}).sort((a, b) => (a.index || 0) - (b.index || 0));
+  for (const p of pages) { const ii = (p.imageinfo || [])[0]; if (!ii || !/jpeg|png/.test(ii.mime || '') || (ii.width || 0) < 500) continue; if (await fetchTo(ii.thumburl || ii.url, file, 30e3, UA)) return true; }
+  return false;
+}
+async function commonsClip(q, file) {   // Wikimedia Commons: free-licence real video clips
+  const u = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=5&prop=videoinfo&viprop=url|size|derivatives&gsrsearch=' + encodeURIComponent(q + ' filetype:video');
+  const j = await getJson(u); const pages = Object.values((j && j.query && j.query.pages) || {}).sort((a, b) => (a.index || 0) - (b.index || 0));
+  for (const p of pages) { const vi = (p.videoinfo || [])[0]; if (!vi) continue; const d = (vi.derivatives || []).filter((x) => (x.height || 0) >= 360 && (x.height || 0) <= 720).sort((a, b) => (b.height || 0) - (a.height || 0))[0];
+    const src = (d && d.src) || ((vi.size || 0) < 40e6 ? vi.url : null); if (src && await fetchTo(src, file, 90e3, UA)) return true; }
+  return false;
+}
+async function capture(args) {   // ffmpeg output to a buffer (via a temp file)
+  const f = path.join(OUT, 'cap_' + Math.random().toString(36).slice(2) + '.bin'); try { await run([...args, f], 60e3); return fs.readFileSync(f); } catch (_) { return null; } finally { try { fs.rmSync(f); } catch (_) {} }
+}
+async function designPlate(spec, extra, tmp, W, H) {
+  const ds = spec.designSource; if (!ds) return null;
+  const src = path.join(tmp, 'design_src'); let ok = false;
+  if (ds.drive && extra.assetUrl) ok = await fetchTo(extra.assetUrl, src, 180e3, { authorization: 'Bearer ' + KEY });
+  else if (ds.url && /youtu\.?be/.test(ds.url)) { try { await new Promise((res, rej) => { const p = spawn('yt-dlp', ['-f', 'mp4[height<=1080]/best[height<=1080]', '-o', src, '--no-playlist', '--max-filesize', '80M', ds.url]); const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch (_) {} rej(new Error('yt-dlp timeout')); }, 120e3); p.on('close', (c) => { clearTimeout(t); c === 0 ? res() : rej(new Error('yt-dlp ' + c)); }); p.on('error', (e) => { clearTimeout(t); rej(e); }); }); ok = fs.existsSync(src); } catch (e) { console.log('design link:', e.message); } }
+  else if (ds.url) ok = await fetchTo(ds.url, src, 120e3);
+  if (!ok) return null;
+  const plate = path.join(tmp, 'plate.png'); const small = path.join(tmp, 'plate_small.jpg');
+  const vf = `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}`;
+  let made = false;
+  for (const ss of ['3', '1.5', '0']) { try { await run(['-ss', ss, '-i', src, '-frames:v', '1', '-vf', vf, plate], 60e3); made = fs.existsSync(plate); if (made) break; } catch (_) {} }
+  if (!made) return null;
+  await run(['-i', plate, '-vf', 'scale=540:960', '-q:v', '4', small], 30e3).catch(() => {});
+  let L = null;
+  if (extra.layoutUrl && fs.existsSync(small)) L = await getJson(extra.layoutUrl, 90e3, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + KEY }, body: JSON.stringify({ image: fs.readFileSync(small).toString('base64') }) });
+  const lay = { mediaBox: (L && L.mediaBox) || [0.08, 0.08, 0.84, 0.38], textBox: (L && L.textBox) || [0.05, 0.52, 0.9, 0.2], boxColor: (L && L.boxColor) || '#f5c542', boxTextColor: (L && L.boxTextColor) || '#111111', textColor: (L && L.textColor) || '#ffffff', borderColor: (L && L.borderColor) || '', textAreaColor: (L && L.textAreaColor) || '' };
+  if (!lay.textAreaColor) {   // sample the plate just left of the headline area
+    const [tx, ty, , th] = lay.textBox; const b = await capture(['-i', plate, '-vf', `crop=1:1:${Math.max(0, Math.round(tx * W) - 4)}:${Math.round((ty + th / 2) * H)}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24']);
+    lay.textAreaColor = b && b.length >= 3 ? '#' + [...b.slice(0, 3)].map((x) => x.toString(16).padStart(2, '0')).join('') : '#0b1f4a';
+  }
+  console.log('design layout', JSON.stringify(lay));
+  return { plate, lay };
+}
+function buildAssDesign(spec, W, H, lay, times) {
+  const ur = spec.lang === 'ur'; const font = ur ? 'Noto Nastaliq Urdu' : ((spec.design && spec.design.font) || 'Poppins SemiBold');
+  const [tx, ty, tw, th] = lay.textBox; const cx = Math.round((tx + tw / 2) * W), cy = Math.round((ty + th / 2) * H);
+  const fs_ = Math.round(Math.min(W / (ur ? 12 : 14), th * H / 2.6));
+  const box = lay.boxColor ? assColor(lay.boxColor) : '&H00000000'; const txt = assColor(lay.boxColor ? lay.boxTextColor : lay.textColor);
+  const st = `Style: Cap,${font},${fs_},${txt},&H000000FF,${box},&H00000000,1,0,0,0,100,100,0,0,${lay.boxColor ? 3 : 1},${lay.boxColor ? Math.round(fs_ * 0.22) : 3},0,5,40,40,40,1`;
+  const per = Math.max(10, Math.round((tw * W) / (fs_ * (ur ? 0.45 : 0.55))));
+  const L = (spec.scenes || []).map((s, i) => { const [a, b] = times[i]; return `Dialogue: 2,${assTime(a + 0.1)},${assTime(b)},Cap,,0,0,0,,{\\pos(${cx},${cy})\\fad(150,120)}${wrapWords(assText(s.text), per)}`; });
+  return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${W}\nPlayResY: ${H}\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n${st}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${L.join('\n')}\n`;
+}
 export async function renderFile(spec, outFile, onProgress = () => {}, extra = {}) {
   const [W0, H0] = String(spec.size || '1080x1920').split('x').map((n) => Math.max(240, Math.min(2160, Number(n) || 0)));
   const W = W0 || 1080, H = H0 || 1920, FPS = 30;
@@ -100,17 +157,22 @@ export async function renderFile(spec, outFile, onProgress = () => {}, extra = {
   const want = Number(spec.seconds) || 0; if (want >= 5 && Math.abs(want - sum) > 1) { const k = want / sum; secs = secs.map((x) => x * k); sum = want; }
   const vlen = voice ? wavSeconds(voice) : 0; if (vlen > 1) { const k = (vlen + 1.5) / sum; secs = secs.map((x) => x * k); sum = secs.reduce((a, b) => a + b, 0); }
   const times = []; let t = 0; for (const s of secs) { times.push([t, t + s]); t += s; }
+  const D = await designPlate(spec, extra, tmp, W, H).catch((e) => { console.log('design failed', e.message); return null; });
   // images (parallel), one per scene
   onProgress(5);
-  const imgs = [];
+  const imgs = []; const vclips = [];
   for (let i = 0; i < scenes.length; i++) {   // one at a time: the free image service refuses parallel calls
     const s = scenes[i]; const f = path.join(tmp, 'img' + i + '.jpg'); let ok = false;
     // long videos (owner 22 Dec: up to 10 min): at most 30 new pictures, then reuse them in turn so the render stays fast
     if (i >= 30 && imgs[i % 30]) { imgs.push(imgs[i % 30]); continue; }
     if (s.imageUrl) ok = await fetchTo(s.imageUrl, f, 30e3);
-    const prompt = (s.imagePrompt || s.text || spec.topic || spec.title || 'abstract background') + ', ' + ({ news: 'news photo, photojournalism', mobile: 'smartphone product photo, studio lighting', motivation: 'cinematic inspiring scene', facts: 'vivid detailed illustration' }[spec.style] || 'cinematic') + ', vertical, no text, no watermark';
+    const q = shortQ(s.imagePrompt || s.text || spec.topic);
+    if (!ok && spec.footage && q && i < 4) { const vf2 = path.join(tmp, 'clip' + i + '.vid'); if (await commonsClip(q, vf2)) vclips[i] = vf2; }
+    if (!ok && spec.footage && q) ok = await commonsImage(q, f, W);
+    const prompt = (s.imagePrompt || s.text || spec.topic || spec.title || 'abstract background') + ', ' + ({ news: 'realistic documentary photo', mobile: 'smartphone product photo, studio lighting', motivation: 'cinematic inspiring scene', facts: 'vivid detailed illustration' }[spec.style] || 'cinematic') + ', vertical, no text, no watermark';
+    const cleanPrompt = prompt.slice(0, 330) + ', no text, no watermark, no logo, no caption';   // 22 Dec E3: AI pictures copied agency watermarks from 'news photo' prompts
     for (let k = 0; !ok && k < 3; k++) {
-      const u = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(prompt.slice(0, 400)) + `?width=${W}&height=${Math.round(H * 1.08)}&nologo=true&seed=${1000 + i * 7 + k * 101}`;
+      const u = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(cleanPrompt) + `?width=${W}&height=${Math.round(H * 1.08)}&nologo=true&seed=${1000 + i * 7 + k * 101}`;
       ok = await fetchTo(u, f, 40e3); if (!ok) await new Promise((r) => setTimeout(r, 2500));
     }
     imgs.push(ok ? f : (i > 0 && imgs[i - 1] ? imgs[i - 1] : null)); onProgress(5 + Math.round(30 * (i + 1) / scenes.length));
@@ -121,6 +183,19 @@ export async function renderFile(spec, outFile, onProgress = () => {}, extra = {
   for (let i = 0; i < scenes.length; i++) {
     const d = secs[i], fr = Math.ceil(d * FPS), cf = path.join(tmp, 'c' + i + '.mp4');
     const look = `eq=brightness=-0.10:saturation=1.15,drawbox=x=0:y=ih*0.55:w=iw:h=ih*0.45:color=black@0.35:t=fill,format=yuv420p`;
+    if (D) {
+      try {
+        const [mx, my, mw, mh] = D.lay.mediaBox; const ins = 6; const X = Math.round(mx * W) + ins, Y = Math.round(my * H) + ins; const MW = (Math.round(mw * W) - 2 * ins) & ~1, MH = (Math.round(mh * H) - 2 * ins) & ~1;
+        const [tx, ty, tw, tH] = D.lay.textBox; const ta = D.lay.textAreaColor;
+        const base = `[0:v]scale=${W}:${H},drawbox=x=${Math.round(tx * W)}:y=${Math.round(ty * H)}:w=${Math.round(tw * W)}:h=${Math.round(tH * H)}:color=${ta}:t=fill[bg]`;
+        let inp, med;
+        if (vclips[i]) { inp = ['-stream_loop', '-1', '-i', vclips[i]]; med = `[1:v]scale=${MW}:${MH}:force_original_aspect_ratio=increase,crop=${MW}:${MH},fps=${FPS},setsar=1[m]`; }
+        else if (imgs[i]) { inp = ['-loop', '1', '-i', imgs[i]]; med = `[1:v]scale=${MW * 2}:${MH * 2}:force_original_aspect_ratio=increase,crop=${MW * 2}:${MH * 2},zoompan=z='min(zoom+0.0008,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${fr}:s=${MW}x${MH}:fps=${FPS},setsar=1[m]`; }
+        else { inp = ['-f', 'lavfi', '-i', `color=c=${th.accent}:s=${MW}x${MH}:r=${FPS}:d=${d}`]; med = '[1:v]setsar=1[m]'; }
+        await run(['-loop', '1', '-i', D.plate, ...inp, '-filter_complex', `${base};${med};[bg][m]overlay=${X}:${Y}:shortest=1,format=yuv420p`, '-frames:v', String(fr), '-r', String(FPS), '-an', '-c:v', 'libx264', '-preset', 'veryfast', cf], 180e3);
+        clips.push(cf); onProgress(35 + Math.round(40 * (i + 1) / scenes.length)); continue;
+      } catch (e) { console.log('design clip failed', e.message); }
+    }
     try {
       if (imgs[i]) await run(['-loop', '1', '-i', imgs[i], '-vf', `crop=iw:ih*0.92:0:0,scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},zoompan=z='min(zoom+0.0009,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${fr}:s=${W}x${H}:fps=${FPS},${look}`, '-frames:v', String(fr), '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', cf]);
       else throw new Error('no image');
@@ -131,7 +206,7 @@ export async function renderFile(spec, outFile, onProgress = () => {}, extra = {
     clips.push(cf); onProgress(35 + Math.round(40 * (i + 1) / scenes.length));
   }
   const list = path.join(tmp, 'list.txt'); fs.writeFileSync(list, clips.map((c) => `file '${path.resolve(c)}'`).join('\n'));
-  const ass = path.join(tmp, 'subs.ass'); fs.writeFileSync(ass, buildAss2(spec, W, H, th, times));
+  const ass = path.join(tmp, 'subs.ass'); fs.writeFileSync(ass, D ? buildAssDesign(spec, W, H, D.lay, times) : buildAss2(spec, W, H, th, times));
   const esc = (p) => p.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
   const snd = spec.sound || {}; const mid = (snd.mode !== 'mute' && snd.id && SOUNDS[snd.id]) ? snd.id : th.music;
   const music = snd.mode !== 'mute' && SOUNDS[mid] && fs.existsSync(SOUNDS[mid]) ? SOUNDS[mid] : null;
