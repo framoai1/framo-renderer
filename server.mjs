@@ -95,7 +95,7 @@ export async function renderFile(spec, outFile, onProgress = () => {}, extra = {
   const scenes = (spec.scenes || []).length ? spec.scenes : [{ text: spec.title || 'Framo', seconds: 4 }];
   // voiceover first: its length sets the pace
   let voice = null;
-  if (spec.voice !== false && extra.ttsUrl) { const vf = path.join(tmp, 'voice.wav'); if (await fetchTo(extra.ttsUrl, vf, 70e3, { authorization: 'Bearer ' + KEY })) voice = vf; }
+  if (spec.voice !== false && extra.ttsUrl) { const vf = path.join(tmp, 'voice.wav'); if (await fetchTo(extra.ttsUrl, vf, 240e3, { authorization: 'Bearer ' + KEY })) voice = vf; }
   let secs = scenes.map((s) => Math.max(2, Number(s.seconds) || 3)); let sum = secs.reduce((a, b) => a + b, 0);
   const want = Number(spec.seconds) || 0; if (want >= 5 && Math.abs(want - sum) > 1) { const k = want / sum; secs = secs.map((x) => x * k); sum = want; }
   const vlen = voice ? wavSeconds(voice) : 0; if (vlen > 1) { const k = (vlen + 1.5) / sum; secs = secs.map((x) => x * k); sum = secs.reduce((a, b) => a + b, 0); }
@@ -105,6 +105,8 @@ export async function renderFile(spec, outFile, onProgress = () => {}, extra = {
   const imgs = [];
   for (let i = 0; i < scenes.length; i++) {   // one at a time: the free image service refuses parallel calls
     const s = scenes[i]; const f = path.join(tmp, 'img' + i + '.jpg'); let ok = false;
+    // long videos (owner 22 Dec: up to 10 min): at most 30 new pictures, then reuse them in turn so the render stays fast
+    if (i >= 30 && imgs[i % 30]) { imgs.push(imgs[i % 30]); continue; }
     if (s.imageUrl) ok = await fetchTo(s.imageUrl, f, 30e3);
     const prompt = (s.imagePrompt || s.text || spec.topic || spec.title || 'abstract background') + ', ' + ({ news: 'news photo, photojournalism', mobile: 'smartphone product photo, studio lighting', motivation: 'cinematic inspiring scene', facts: 'vivid detailed illustration' }[spec.style] || 'cinematic') + ', vertical, no text, no watermark';
     for (let k = 0; !ok && k < 3; k++) {
@@ -140,7 +142,7 @@ export async function renderFile(spec, outFile, onProgress = () => {}, extra = {
   else af = `[1:a]volume=${music ? mv : 1},afade=t=out:st=${Math.max(0, sum - 1)}:d=1[a]`;
   args.push('-filter_complex', `[0:v]subtitles='${esc(ass)}'` + (FONTS ? `:fontsdir='${esc(FONTS)}'` : '') + `[vo];${af}`, '-map', '[vo]', '-map', '[a]', '-t', sum.toFixed(2),
     '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outFile);
-  await run(args, 300e3);
+  await run(args, Math.max(300e3, sum * 4e3));
   onProgress(99);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
   return outFile;

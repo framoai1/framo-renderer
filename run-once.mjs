@@ -6,7 +6,7 @@ process.argv[2] = '--once-import';   // keep server.mjs from starting its HTTP s
 const { renderFile } = await import('./server.mjs');
 const job = JSON.parse(Buffer.from(process.env.SPEC_B64 || '', 'base64').toString('utf8'));
 const KEY = process.env.RENDERER_KEY || '';
-const HARD = setTimeout(async () => { console.log('hard timeout'); await status({ status: 'failed', progress: 0, error: 'render timed out' }); process.exit(1); }, 8 * 60e3);
+const HARD = setTimeout(async () => { console.log('hard timeout'); await status({ status: 'failed', progress: 0, error: 'render timed out' }); process.exit(1); }, 38 * 60e3);
 const post = (url, body, type, ms = 60e3) => fetch(url, { method: 'POST', headers: { 'content-type': type, authorization: 'Bearer ' + KEY }, body, signal: AbortSignal.timeout(ms) }).catch((e) => { console.log('post failed', url.split('?')[0], e.message); return null; });
 const status = (s) => job.callbackUrl ? post(job.callbackUrl, JSON.stringify({ jobId: job.jobId, ...s }), 'application/json', 20e3) : null;
 try {
