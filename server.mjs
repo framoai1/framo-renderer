@@ -132,6 +132,34 @@ async function designPlate(spec, extra, tmp, W, H) {
   console.log('design layout', JSON.stringify(lay));
   return { plate, lay };
 }
+
+// ---- Hissa 6 (E5+E11), 22 Dec. Mobile Frame "Price In Pakistan" card: spec.priceCard = { price: 'Rs. 54,999', label? }.
+// Logo hiding on real news clips: spec.scenes[i].hideLogo = 'tl'|'tr'|'bl'|'br'|'all' covers that corner of the media box
+// with a soft blur (the clip keeps its full picture, only the corner the channel logo sits in is blurred).
+// The card is drawn with a box (drawbox) plus ASS text, so it works on ffmpeg builds without drawtext.
+function priceCardFilter(card, W, H) {
+  if (!card || !card.price) return '';
+  const y = Math.round(H * 0.80);
+  return `,drawbox=x=${Math.round(W * 0.08)}:y=${y}:w=${Math.round(W * 0.84)}:h=${Math.round(H * 0.11)}:color=black@0.72:t=fill`;
+}
+function priceCardAss(card, W, H, end, font = 'Poppins SemiBold') {
+  if (!card || !card.price) return '';
+  const clean = (t) => String(t || '').replace(/[{}\\]/g, '').replace(/\n/g, ' ');
+  const t = (x) => { const h = Math.floor(x / 3600), m = Math.floor(x / 60) % 60, s2 = (x % 60).toFixed(2).padStart(5, '0'); return `${h}:${String(m).padStart(2, '0')}:${s2}`; };
+  const y1 = Math.round(H * 0.80 + H * 0.035), y2 = Math.round(H * 0.80 + H * 0.083);
+  return `Dialogue: 5,${t(0)},${t(end)},Main,,0,0,0,,{\\an5\\pos(${Math.round(W / 2)},${y1})\\fn${font}\\fs${Math.round(W / 26)}\\c&HFFFFFF&\\bord0\\shad0}${clean(card.label || 'Price In Pakistan')}\n`
+    + `Dialogue: 5,${t(0)},${t(end)},Main,,0,0,0,,{\\an5\\pos(${Math.round(W / 2)},${y2})\\fn${font}\\fs${Math.round(W / 15)}\\c&H42C5F5&\\bord0\\shad0}${clean(card.price)}\n`;
+}
+function logoCoverFilter(corner, MW, MH, inLabel = 'm', outLabel = 'm2') {
+  const c = String(corner || '').toLowerCase(); if (!c) return '';
+  const bw = Math.round(MW * 0.26), bh = Math.round(MH * 0.16);
+  const boxes = c === 'all' ? ['tl', 'tr', 'bl', 'br'] : [c];
+  const pos = { tl: [0, 0], tr: [MW - bw, 0], bl: [0, MH - bh], br: [MW - bw, MH - bh] };
+  let f = `;[${inLabel}]split=${boxes.length + 1}[b0]` + boxes.map((_, k) => `[c${k}]`).join('');
+  let cur = 'b0';
+  boxes.forEach((b, k) => { const [x, y] = pos[b] || pos.br; f += `;[c${k}]crop=${bw}:${bh}:${x}:${y},boxblur=18:2[bl${k}];[${cur}][bl${k}]overlay=${x}:${y}[o${k}]`; cur = 'o' + k; });
+  return f + `;[${cur}]null[${outLabel}]`;
+}
 function buildAssDesign(spec, W, H, lay, times) {
   const ur = spec.lang === 'ur'; const font = ur ? 'Noto Nastaliq Urdu' : ((spec.design && spec.design.font) || 'Poppins SemiBold');
   const [tx, ty, tw, th] = lay.textBox; const cx = Math.round((tx + tw / 2) * W), cy = Math.round((ty + th / 2) * H);
@@ -192,7 +220,9 @@ export async function renderFile(spec, outFile, onProgress = () => {}, extra = {
         if (vclips[i]) { inp = ['-stream_loop', '-1', '-i', vclips[i]]; med = `[1:v]scale=${MW}:${MH}:force_original_aspect_ratio=increase,crop=${MW}:${MH},fps=${FPS},setsar=1[m]`; }
         else if (imgs[i]) { inp = ['-loop', '1', '-i', imgs[i]]; med = `[1:v]scale=${MW * 2}:${MH * 2}:force_original_aspect_ratio=increase,crop=${MW * 2}:${MH * 2},zoompan=z='min(zoom+0.0008,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${fr}:s=${MW}x${MH}:fps=${FPS},setsar=1[m]`; }
         else { inp = ['-f', 'lavfi', '-i', `color=c=${th.accent}:s=${MW}x${MH}:r=${FPS}:d=${d}`]; med = '[1:v]setsar=1[m]'; }
-        await run(['-loop', '1', '-i', D.plate, ...inp, '-filter_complex', `${base};${med};[bg][m]overlay=${X}:${Y}:shortest=1,format=yuv420p`, '-frames:v', String(fr), '-r', String(FPS), '-an', '-c:v', 'libx264', '-preset', 'veryfast', cf], 180e3);
+        const hide = (scenes[i] && scenes[i].hideLogo) || (vclips[i] && spec.hideLogo) || '';   // Hissa 6: blur the source channel's logo corner
+        const lc = hide ? logoCoverFilter(hide, MW, MH, 'm', 'mm') : '';
+        await run(['-loop', '1', '-i', D.plate, ...inp, '-filter_complex', `${base};${med}${lc};[bg][${lc ? 'mm' : 'm'}]overlay=${X}:${Y}:shortest=1,format=yuv420p`, '-frames:v', String(fr), '-r', String(FPS), '-an', '-c:v', 'libx264', '-preset', 'veryfast', cf], 180e3);
         clips.push(cf); onProgress(35 + Math.round(40 * (i + 1) / scenes.length)); continue;
       } catch (e) { console.log('design clip failed', e.message); }
     }
@@ -206,7 +236,7 @@ export async function renderFile(spec, outFile, onProgress = () => {}, extra = {
     clips.push(cf); onProgress(35 + Math.round(40 * (i + 1) / scenes.length));
   }
   const list = path.join(tmp, 'list.txt'); fs.writeFileSync(list, clips.map((c) => `file '${path.resolve(c)}'`).join('\n'));
-  const ass = path.join(tmp, 'subs.ass'); fs.writeFileSync(ass, D ? buildAssDesign(spec, W, H, D.lay, times) : buildAss2(spec, W, H, th, times));
+  const ass = path.join(tmp, 'subs.ass'); fs.writeFileSync(ass, (D ? buildAssDesign(spec, W, H, D.lay, times) : buildAss2(spec, W, H, th, times)) + priceCardAss(spec.priceCard, W, H, sum));
   const esc = (p) => p.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
   const snd = spec.sound || {}; const mid = (snd.mode !== 'mute' && snd.id && SOUNDS[snd.id]) ? snd.id : th.music;
   const music = snd.mode !== 'mute' && SOUNDS[mid] && fs.existsSync(SOUNDS[mid]) ? SOUNDS[mid] : null;
@@ -215,7 +245,7 @@ export async function renderFile(spec, outFile, onProgress = () => {}, extra = {
   if (music) args.push('-stream_loop', '-1', '-i', music); else args.push('-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo');
   if (voice) { args.push('-i', voice); af = `[1:a]volume=${music ? mv : 0},aformat=sample_rates=44100:channel_layouts=stereo[m];[2:a]adelay=400|400,aformat=sample_rates=44100:channel_layouts=stereo,volume=1.6[v];[m][v]amix=inputs=2:duration=first:dropout_transition=0,afade=t=out:st=${Math.max(0, sum - 1)}:d=1[a]`; }
   else af = `[1:a]volume=${music ? mv : 1},afade=t=out:st=${Math.max(0, sum - 1)}:d=1[a]`;
-  args.push('-filter_complex', `[0:v]subtitles='${esc(ass)}'` + (FONTS ? `:fontsdir='${esc(FONTS)}'` : '') + `[vo];${af}`, '-map', '[vo]', '-map', '[a]', '-t', sum.toFixed(2),
+  args.push('-filter_complex', `[0:v]` + priceCardFilter(spec.priceCard, W, H).replace(/^,/, '') + (spec.priceCard && spec.priceCard.price ? ',' : '') + `subtitles='${esc(ass)}'` + (FONTS ? `:fontsdir='${esc(FONTS)}'` : '') + `[vo];${af}`, '-map', '[vo]', '-map', '[a]', '-t', sum.toFixed(2),
     '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outFile);
   await run(args, Math.max(300e3, sum * 4e3));
   onProgress(99);
