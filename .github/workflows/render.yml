@@ -10,14 +10,16 @@ concurrency:
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
-      - run: node run-once.mjs > /dev/null 2>&1
+        timeout-minutes: 5
+      - run: timeout 540 node run-once.mjs
+        timeout-minutes: 10
         env:
           SPEC_B64: ${{ inputs.job }}
           RENDERER_KEY: ${{ secrets.RENDERER_KEY }}
