@@ -28,6 +28,7 @@ fs.mkdirSync(OUT, { recursive: true });
 const jobs = new Map();
 
 const hex = (c, d) => (/^#[0-9a-f]{6}$/i.test(String(c || '')) ? String(c) : d);
+const lum = (c) => { const h = hex(c, '#000000').slice(1); const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const assColor = (c) => { const h = hex(c, '#ffffff').slice(1); return '&H00' + h.slice(4, 6) + h.slice(2, 4) + h.slice(0, 2); };
 const assTime = (t) => { const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = (t % 60).toFixed(2).padStart(5, '0'); return `${h}:${String(m).padStart(2, '0')}:${s}`; };
 const assText = (s) => String(s || '').replace(/[{}\\]/g, '').replace(/\r?\n/g, '\\N');
@@ -88,24 +89,30 @@ export async function renderFile(spec, outFile, onProgress = () => {}, extra = {
   const [W0, H0] = String(spec.size || '1080x1920').split('x').map((n) => Math.max(240, Math.min(2160, Number(n) || 0)));
   const W = W0 || 1080, H = H0 || 1920, FPS = 30;
   const th = { ...(THEMES[spec.style] || THEMES.promo) };
-  if (spec.design && hex(spec.design.bg, '')) th.bg = spec.design.bg; if (spec.design && hex(spec.design.accent, '')) th.accent = spec.design.accent;
+  if (spec.design && hex(spec.design.bg, '') && lum(spec.design.bg) < 0.6) th.bg = spec.design.bg;
+  if (spec.design && hex(spec.design.accent, '') && lum(spec.design.accent) < 0.6) th.accent = spec.design.accent; // light colours would hide the white brand text
   const tmp = outFile.replace(/\.mp4$/, '_tmp'); fs.mkdirSync(tmp, { recursive: true });
   const scenes = (spec.scenes || []).length ? spec.scenes : [{ text: spec.title || 'Framo', seconds: 4 }];
   // voiceover first: its length sets the pace
   let voice = null;
   if (spec.voice !== false && extra.ttsUrl) { const vf = path.join(tmp, 'voice.wav'); if (await fetchTo(extra.ttsUrl, vf, 70e3, { authorization: 'Bearer ' + KEY })) voice = vf; }
   let secs = scenes.map((s) => Math.max(2, Number(s.seconds) || 3)); let sum = secs.reduce((a, b) => a + b, 0);
+  const want = Number(spec.seconds) || 0; if (want >= 5 && Math.abs(want - sum) > 1) { const k = want / sum; secs = secs.map((x) => x * k); sum = want; }
   const vlen = voice ? wavSeconds(voice) : 0; if (vlen > 1) { const k = (vlen + 1.5) / sum; secs = secs.map((x) => x * k); sum = secs.reduce((a, b) => a + b, 0); }
   const times = []; let t = 0; for (const s of secs) { times.push([t, t + s]); t += s; }
   // images (parallel), one per scene
   onProgress(5);
-  const imgs = await Promise.all(scenes.map(async (s, i) => {
-    const f = path.join(tmp, 'img' + i + '.jpg');
-    if (s.imageUrl && await fetchTo(s.imageUrl, f, 30e3)) return f;
+  const imgs = [];
+  for (let i = 0; i < scenes.length; i++) {   // one at a time: the free image service refuses parallel calls
+    const s = scenes[i]; const f = path.join(tmp, 'img' + i + '.jpg'); let ok = false;
+    if (s.imageUrl) ok = await fetchTo(s.imageUrl, f, 30e3);
     const prompt = (s.imagePrompt || s.text || spec.topic || spec.title || 'abstract background') + ', ' + ({ news: 'news photo, photojournalism', mobile: 'smartphone product photo, studio lighting', motivation: 'cinematic inspiring scene', facts: 'vivid detailed illustration' }[spec.style] || 'cinematic') + ', vertical, no text, no watermark';
-    const u = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(prompt.slice(0, 400)) + `?width=${W}&height=${H}&nologo=true&seed=${1000 + i}`;
-    return (await fetchTo(u, f, 45e3)) ? f : null;
-  }));
+    for (let k = 0; !ok && k < 3; k++) {
+      const u = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(prompt.slice(0, 400)) + `?width=${W}&height=${Math.round(H * 1.08)}&nologo=true&seed=${1000 + i * 7 + k * 101}`;
+      ok = await fetchTo(u, f, 40e3); if (!ok) await new Promise((r) => setTimeout(r, 2500));
+    }
+    imgs.push(ok ? f : (i > 0 && imgs[i - 1] ? imgs[i - 1] : null)); onProgress(5 + Math.round(30 * (i + 1) / scenes.length));
+  }
   onProgress(35);
   // one clip per scene: image with slow zoom, darkened for readable text; or a colour gradient
   const clips = [];
@@ -113,7 +120,7 @@ export async function renderFile(spec, outFile, onProgress = () => {}, extra = {
     const d = secs[i], fr = Math.ceil(d * FPS), cf = path.join(tmp, 'c' + i + '.mp4');
     const look = `eq=brightness=-0.10:saturation=1.15,drawbox=x=0:y=ih*0.55:w=iw:h=ih*0.45:color=black@0.35:t=fill,format=yuv420p`;
     try {
-      if (imgs[i]) await run(['-loop', '1', '-i', imgs[i], '-vf', `scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},zoompan=z='min(zoom+0.0009,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${fr}:s=${W}x${H}:fps=${FPS},${look}`, '-frames:v', String(fr), '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', cf]);
+      if (imgs[i]) await run(['-loop', '1', '-i', imgs[i], '-vf', `crop=iw:ih*0.92:0:0,scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},zoompan=z='min(zoom+0.0009,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${fr}:s=${W}x${H}:fps=${FPS},${look}`, '-frames:v', String(fr), '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', cf]);
       else throw new Error('no image');
     } catch (_) {
       await run(['-f', 'lavfi', '-i', `gradients=s=${W}x${H}:c0=${th.bg}:c1=${th.accent}:x0=0:y0=0:x1=${W}:y1=${H}:d=${d}:r=${FPS}:speed=0.01`, '-frames:v', String(fr), '-vf', 'format=yuv420p', '-c:v', 'libx264', '-preset', 'veryfast', cf])
