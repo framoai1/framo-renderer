@@ -1,0 +1,20 @@
+name: wix-access-test
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read-only check of Nation Frame site files
+        env:
+          KEY: ${{ secrets.WIX_PUBLISH_KEY }}
+          ACC: ${{ secrets.WIX_ACCOUNT_ID }}
+        run: |
+          SITE=63dbfa54-2677-4c58-8380-8bffddd7dc49
+          echo "key length: ${#KEY}, account length: ${#ACC}"
+          code=$(curl -s -o files.json -w '%{http_code}' -H "Authorization: $KEY" -H "wix-account-id: $ACC" "https://www.wixapis.com/headless-business-setup/v1/headless-business/$SITE/files")
+          echo "files status (account header): $code"; head -c 300 files.json; echo
+          code2=$(curl -s -o files2.json -w '%{http_code}' -H "Authorization: $KEY" -H "wix-site-id: $SITE" "https://www.wixapis.com/headless-business-setup/v1/headless-business/$SITE/files")
+          echo "files status (site header): $code2"; head -c 300 files2.json; echo
+          code3=$(curl -s -o z.bin -w '%{http_code}' -H "Authorization: $KEY" -H "wix-account-id: $ACC" "https://www.wix.com/_api/wixstro-deployments/v1/instant-sites/$SITE/download.zip")
+          echo "zip status: $code3 size: $(wc -c < z.bin)"
