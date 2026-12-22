@@ -8,4 +8,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - run: curl -fsS -m 90 -X POST "https://framo-app-bm7.pages.dev/api/cron/tick" -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" -o /dev/null -w "%{http_code}\n" || true
+      - name: tick
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl -sS -m 90 -X POST "https://framo-app-bm7.pages.dev/api/cron/tick" -H "x-cron-secret: $CRON_SECRET" -o /dev/null -w "%{http_code}\n" || true
