@@ -1,0 +1,59 @@
+name: publish-article
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry (check only) or live (publish)"
+        required: true
+        default: dry
+      article_url:
+        description: "Framo URL that returns the article JSON"
+        required: false
+        default: ""
+      article_b64:
+        description: "Article JSON in base64 (for tests)"
+        required: false
+        default: ""
+      article_file:
+        description: "Article JSON file in this repo (for tests)"
+        required: false
+        default: ""
+      callback_url:
+        description: "Framo URL to report the result to"
+        required: false
+        default: ""
+      request_id:
+        description: "Framo request id"
+        required: false
+        default: ""
+concurrency:
+  group: nationframe-site
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build and check (and publish when mode=live)
+        env:
+          WIX_PUBLISH_KEY: ${{ secrets.WIX_PUBLISH_KEY }}
+          WIX_ACCOUNT_ID: ${{ secrets.WIX_ACCOUNT_ID }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          MODE: ${{ inputs.mode }}
+          ARTICLE_URL: ${{ inputs.article_url }}
+          ARTICLE_B64: ${{ inputs.article_b64 }}
+          ARTICLE_FILE: ${{ inputs.article_file }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
+          REQUEST_ID: ${{ inputs.request_id }}
+        run: node publisher/publish-article.mjs
+      - name: Keep the before-copy and changed files (30 days)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: publish-${{ github.run_id }}
+          path: out/
+          retention-days: 30
