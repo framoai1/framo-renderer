@@ -96,7 +96,9 @@ const shortQ = (t) => String(t || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\
 async function commonsImage(q, file, W) {   // Wikimedia Commons: free-licence real photos (no key needed)
   const u = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=' + Math.min(1600, W * 1.3 | 0) + '&gsrsearch=' + encodeURIComponent(q + ' filetype:bitmap');
   const j = await getJson(u); const pages = Object.values((j && j.query && j.query.pages) || {}).sort((a, b) => (a.index || 0) - (b.index || 0));
-  for (const p of pages) { const ii = (p.imageinfo || [])[0]; if (!ii || !/jpeg|png/.test(ii.mime || '') || (ii.width || 0) < 500) continue; if (await fetchTo(ii.thumburl || ii.url, file, 30e3, UA)) return true; }
+  // 22 Dec: skip old paintings/portraits and files whose name shares no word with the topic (a portrait showed up in a cricket news video)
+  const words = String(q || '').toLowerCase().split(/\s+/).filter((w) => w.length > 3);
+  for (const p of pages) { const ii = (p.imageinfo || [])[0]; const tl = String(p.title || '').toLowerCase(); if (!ii || !/jpeg|png/.test(ii.mime || '') || (ii.width || 0) < 500) continue; if (/painting|portrait|engraving|lithograph|drawing|\(\d{4}\)/.test(tl) || (words.length && !words.some((w) => tl.includes(w)))) continue; if (await fetchTo(ii.thumburl || ii.url, file, 30e3, UA)) return true; }
   return false;
 }
 async function commonsClip(q, file) {   // Wikimedia Commons: free-licence real video clips
