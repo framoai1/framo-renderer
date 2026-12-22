@@ -53,7 +53,7 @@ export function renderFile(spec, outFile, onProgress = () => {}) {
     const snd = spec.sound || {}; const vol = snd.volume != null ? Math.max(0, Math.min(1, Number(snd.volume))) : 0.6;
     const file = snd.mode !== 'mute' && snd.id && SOUNDS[snd.id] && fs.existsSync(SOUNDS[snd.id]) ? SOUNDS[snd.id] : null;
     const esc = (p) => p.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
-    const args = ['-y', '-hide_banner', '-loglevel', 'error', '-progress', 'pipe:1', '-f', 'lavfi', '-i', `color=c=${bg}:s=${W}x${H}:r=${spec.fps || 30}:d=${dur}`];
+    const args = ['-y', '-nostdin', '-hide_banner', '-loglevel', 'error', '-progress', 'pipe:1', '-f', 'lavfi', '-i', `color=c=${bg}:s=${W}x${H}:r=${spec.fps || 30}:d=${dur}`];
     if (file) args.push('-stream_loop', '-1', '-i', file); else args.push('-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo');
     args.push('-vf', `subtitles='${esc(ass)}'` + (FONTS ? `:fontsdir='${esc(FONTS)}'` : ''), '-af', `volume=${file ? vol : 1},afade=t=out:st=${Math.max(0, dur - 1)}:d=1`,
       '-map', '0:v', '-map', '1:a', '-t', String(dur), '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outFile);
@@ -88,7 +88,7 @@ const send = (res, code, obj) => { res.writeHead(code, { 'content-type': 'applic
 if (process.argv[2] === '--once') {
   const spec = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
   renderFile(spec, path.resolve(process.argv[4] || 'out.mp4'), (p) => process.stdout.write('\r' + p + '%')).then((f) => console.log('\nok', f)).catch((e) => { console.error('\nfailed', e.message); process.exit(1); });
-} else {
+} else if (process.argv[2] !== '--once-import') {
   if (!KEY) { console.error('Set RENDERER_KEY'); process.exit(1); }
   http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
