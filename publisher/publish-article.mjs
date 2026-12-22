@@ -145,8 +145,11 @@ export function buildPost(tpl, art, home, feedDesc) {
   const more = `<!--more-news--><div id="more-news" class="more-news" data-prerendered="1"><nav class="post-nav" aria-label="پچھلی اور اگلی خبر"><a class="pn prev" href="/post/${prev.slug}"><img src="${mediaFit(prev.file, 200, 200)}" alt="" loading="lazy" decoding="async" width="84" height="56"><span class="pn-txt"><span class="pn-label"><span class="arr">&rarr;</span> پچھلی خبر</span><span class="pn-title">${prev.title}</span></span></a></nav><section class="related"><h2 class="section-title">متعلقہ خبریں</h2><div class="related-grid">${rel}</div></section><section class="latest-mini"><h2 class="section-title">تازہ ترین خبریں</h2><ul class="latest-list">${latest}</ul></section></div>`;
   rest = rest.slice(0, aA) + articleHtml + rest.slice(aB, mA) + more + rest.slice(mB);
   const page = head + rest;
-  if (page.includes(oldSlug)) fail('old slug still inside new page');
-  if (page.includes(oldTitle)) fail('old title still inside new page');
+  // the old article may be linked as "previous news", but never in the head or the article itself
+  const core = head + rest.slice(0, rest.indexOf('<!--more-news-->')).replace(/<!--nf:ticker-->[\s\S]*?<!--\/nf:ticker-->/, '');
+  if (core.includes(oldSlug)) fail('old slug still inside new page head/article');
+  if (core.includes(oldTitle)) fail('old title still inside new page head/article');
+  if (!page.includes(`<link rel="canonical" href="${SITE}/post/${art.slug}">`)) fail('canonical not set');
   return page;
 }
 
