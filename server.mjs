@@ -44,25 +44,99 @@ function buildAss(spec, W, H) {
 }
 function total(spec) { return (spec.scenes || []).reduce((s, x) => s + Math.max(1, Number(x.seconds) || 3), 0) || 3; }
 
-export function renderFile(spec, outFile, onProgress = () => {}) {
-  return new Promise((resolve, reject) => {
-    const [W, H] = String(spec.size || '1080x1920').split('x').map((n) => Math.max(240, Math.min(2160, Number(n) || 0)));
-    const dur = total(spec); const ass = outFile.replace(/\.mp4$/, '.ass');
-    fs.writeFileSync(ass, buildAss(spec, W || 1080, H || 1920));
-    const bg = hex(spec.design && spec.design.bg, '#0b1020');
-    const snd = spec.sound || {}; const vol = snd.volume != null ? Math.max(0, Math.min(1, Number(snd.volume))) : 0.6;
-    const file = snd.mode !== 'mute' && snd.id && SOUNDS[snd.id] && fs.existsSync(SOUNDS[snd.id]) ? SOUNDS[snd.id] : null;
-    const esc = (p) => p.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
-    const args = ['-y', '-nostdin', '-hide_banner', '-loglevel', 'error', '-progress', 'pipe:1', '-f', 'lavfi', '-i', `color=c=${bg}:s=${W}x${H}:r=${spec.fps || 30}:d=${dur}`];
-    if (file) args.push('-stream_loop', '-1', '-i', file); else args.push('-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo');
-    args.push('-vf', `subtitles='${esc(ass)}'` + (FONTS ? `:fontsdir='${esc(FONTS)}'` : ''), '-af', `volume=${file ? vol : 1},afade=t=out:st=${Math.max(0, dur - 1)}:d=1`,
-      '-map', '0:v', '-map', '1:a', '-t', String(dur), '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outFile);
-    const p = spawn(FFMPEG, args); let errTxt = '';
-    p.stdout.on('data', (b) => { const m = /out_time_ms=(\d+)/.exec(String(b)); if (m) onProgress(Math.min(99, Math.round((Number(m[1]) / 1e6 / dur) * 100))); });
-    p.stderr.on('data', (b) => { errTxt += b; });
-    p.on('error', reject);
-    p.on('close', (code) => { try { fs.unlinkSync(ass); } catch (_) {} code === 0 ? resolve(outFile) : reject(new Error(errTxt.trim().slice(0, 300) || 'ffmpeg exit ' + code)); });
-  });
+// ---- v2 (22 Dec): colourful videos. Real image per scene (slow zoom), styled animated captions per kind
+// (news / motivation / facts / mobile / promo), brand bar, voiceover (from Framo) and background music.
+// Every outside fetch has a timeout and falls back (image -> colour gradient, voice -> music only), so a render never hangs.
+const THEMES = {
+  news:       { bg: '#0b1f4a', accent: '#d32f2f', box: '#f5c542', boxText: '#111111', music: 'nf_news', label: 'NEWS' },
+  motivation: { bg: '#1a1033', accent: '#f59e0b', box: '#000000', boxText: '#ffffff', music: 'mf_sound2', label: '' },
+  facts:      { bg: '#062e2e', accent: '#14b8a6', box: '#14b8a6', boxText: '#ffffff', music: 'mf_sound2', label: 'DID YOU KNOW' },
+  mobile:     { bg: '#0f172a', accent: '#2563eb', box: '#2563eb', boxText: '#ffffff', music: 'mf_sound2', label: 'PRICE IN PAKISTAN' },
+  promo:      { bg: '#111827', accent: '#7c3aed', box: '#7c3aed', boxText: '#ffffff', music: 'mf_sound2', label: '' },
+};
+const run = (args, ms = 240e3) => new Promise((resolve, reject) => {
+  const p = spawn(FFMPEG, ['-y', '-nostdin', '-hide_banner', '-loglevel', 'error', ...args]); let e = '';
+  const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch (_) {} reject(new Error('ffmpeg timeout')); }, ms);
+  p.stderr.on('data', (b) => { e += b; }); p.on('error', (x) => { clearTimeout(t); reject(x); });
+  p.on('close', (c) => { clearTimeout(t); c === 0 ? resolve() : reject(new Error(e.trim().slice(-300) || 'ffmpeg exit ' + c)); });
+});
+async function fetchTo(url, file, ms, headers = {}) {
+  try { const r = await fetch(url, { headers, signal: AbortSignal.timeout(ms) }); if (!r.ok) return false;
+    const b = Buffer.from(await r.arrayBuffer()); if (b.length < 2000) return false; fs.writeFileSync(file, b); return true; } catch (_) { return false; }
+}
+function wavSeconds(file) { try { const b = fs.readFileSync(file); const rate = b.readUInt32LE(28); return rate ? (b.length - 44) / rate : 0; } catch (_) { return 0; } }
+function wrapWords(s, n) { const w = String(s || '').split(/\s+/).filter(Boolean); const out = []; let line = ''; for (const x of w) { if ((line + ' ' + x).trim().length > n && line) { out.push(line); line = x; } else line = (line + ' ' + x).trim(); } if (line) out.push(line); return out.slice(0, 4).join('\\N'); }
+function buildAss2(spec, W, H, th, times) {
+  const font = (spec.design && spec.design.font) || 'Poppins SemiBold'; const fs_ = Math.round(W / 13);
+  const c = (h) => assColor(h); const box = c(th.box), boxT = c(th.boxText), acc = c(th.accent);
+  const st = [
+    `Style: Cap,${font},${fs_},${boxT},&H000000FF,${box},&H00000000,1,0,0,0,100,100,0,0,3,${Math.round(fs_ * 0.28)},0,2,70,70,${Math.round(H * 0.2)},1`,
+    `Style: Brand,${font},${Math.round(fs_ * 0.55)},&H00FFFFFF,&H000000FF,${acc},&H00000000,1,0,0,0,100,100,1,0,3,${Math.round(fs_ * 0.22)},0,8,40,40,${Math.round(H * 0.05)},1`,
+    `Style: Tag,${font},${Math.round(fs_ * 0.45)},&H00FFFFFF,&H000000FF,${acc},&H00000000,1,0,0,0,100,100,2,0,3,${Math.round(fs_ * 0.18)},0,7,50,50,${Math.round(H * 0.12)},1`,
+    `Style: End,${font},${Math.round(fs_ * 0.6)},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,1,0,0,0,100,100,0,0,1,3,2,2,60,60,${Math.round(H * 0.08)},1`,
+  ];
+  const L = []; const T = times[times.length - 1][1];
+  const brand = String(spec.brand || spec.title || '').slice(0, 30);
+  if (brand) L.push(`Dialogue: 1,${assTime(0)},${assTime(T)},Brand,,0,0,0,,${assText(brand.toUpperCase())}`);
+  if (th.label) L.push(`Dialogue: 1,${assTime(0.3)},${assTime(T)},Tag,,0,0,0,,{\\fad(300,0)}${th.label}`);
+  (spec.scenes || []).forEach((s, i) => { const [a, b] = times[i];
+    L.push(`Dialogue: 2,${assTime(a + 0.15)},${assTime(b)},Cap,,0,0,0,,{\\fad(200,150)\\fscx70\\fscy70\\t(0,250,\\fscx100\\fscy100)}${wrapWords(assText(s.text), 22)}`); });
+  L.push(`Dialogue: 2,${assTime(Math.max(0, T - 2.2))},${assTime(T)},End,,0,0,0,,{\\fad(300,0)}Follow for more`);
+  return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${W}\nPlayResY: ${H}\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n${st.join('\n')}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${L.join('\n')}\n`;
+}
+export async function renderFile(spec, outFile, onProgress = () => {}, extra = {}) {
+  const [W0, H0] = String(spec.size || '1080x1920').split('x').map((n) => Math.max(240, Math.min(2160, Number(n) || 0)));
+  const W = W0 || 1080, H = H0 || 1920, FPS = 30;
+  const th = { ...(THEMES[spec.style] || THEMES.promo) };
+  if (spec.design && hex(spec.design.bg, '')) th.bg = spec.design.bg; if (spec.design && hex(spec.design.accent, '')) th.accent = spec.design.accent;
+  const tmp = outFile.replace(/\.mp4$/, '_tmp'); fs.mkdirSync(tmp, { recursive: true });
+  const scenes = (spec.scenes || []).length ? spec.scenes : [{ text: spec.title || 'Framo', seconds: 4 }];
+  // voiceover first: its length sets the pace
+  let voice = null;
+  if (spec.voice !== false && extra.ttsUrl) { const vf = path.join(tmp, 'voice.wav'); if (await fetchTo(extra.ttsUrl, vf, 70e3, { authorization: 'Bearer ' + KEY })) voice = vf; }
+  let secs = scenes.map((s) => Math.max(2, Number(s.seconds) || 3)); let sum = secs.reduce((a, b) => a + b, 0);
+  const vlen = voice ? wavSeconds(voice) : 0; if (vlen > 1) { const k = (vlen + 1.5) / sum; secs = secs.map((x) => x * k); sum = secs.reduce((a, b) => a + b, 0); }
+  const times = []; let t = 0; for (const s of secs) { times.push([t, t + s]); t += s; }
+  // images (parallel), one per scene
+  onProgress(5);
+  const imgs = await Promise.all(scenes.map(async (s, i) => {
+    const f = path.join(tmp, 'img' + i + '.jpg');
+    if (s.imageUrl && await fetchTo(s.imageUrl, f, 30e3)) return f;
+    const prompt = (s.imagePrompt || s.text || spec.topic || spec.title || 'abstract background') + ', ' + ({ news: 'news photo, photojournalism', mobile: 'smartphone product photo, studio lighting', motivation: 'cinematic inspiring scene', facts: 'vivid detailed illustration' }[spec.style] || 'cinematic') + ', vertical, no text, no watermark';
+    const u = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(prompt.slice(0, 400)) + `?width=${W}&height=${H}&nologo=true&seed=${1000 + i}`;
+    return (await fetchTo(u, f, 45e3)) ? f : null;
+  }));
+  onProgress(35);
+  // one clip per scene: image with slow zoom, darkened for readable text; or a colour gradient
+  const clips = [];
+  for (let i = 0; i < scenes.length; i++) {
+    const d = secs[i], fr = Math.ceil(d * FPS), cf = path.join(tmp, 'c' + i + '.mp4');
+    const look = `eq=brightness=-0.10:saturation=1.15,drawbox=x=0:y=ih*0.55:w=iw:h=ih*0.45:color=black@0.35:t=fill,format=yuv420p`;
+    try {
+      if (imgs[i]) await run(['-loop', '1', '-i', imgs[i], '-vf', `scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},zoompan=z='min(zoom+0.0009,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${fr}:s=${W}x${H}:fps=${FPS},${look}`, '-frames:v', String(fr), '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', cf]);
+      else throw new Error('no image');
+    } catch (_) {
+      await run(['-f', 'lavfi', '-i', `gradients=s=${W}x${H}:c0=${th.bg}:c1=${th.accent}:x0=0:y0=0:x1=${W}:y1=${H}:d=${d}:r=${FPS}:speed=0.01`, '-frames:v', String(fr), '-vf', 'format=yuv420p', '-c:v', 'libx264', '-preset', 'veryfast', cf])
+        .catch(() => run(['-f', 'lavfi', '-i', `color=c=${th.bg}:s=${W}x${H}:r=${FPS}:d=${d}`, '-frames:v', String(fr), '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', cf]));
+    }
+    clips.push(cf); onProgress(35 + Math.round(40 * (i + 1) / scenes.length));
+  }
+  const list = path.join(tmp, 'list.txt'); fs.writeFileSync(list, clips.map((c) => `file '${path.resolve(c)}'`).join('\n'));
+  const ass = path.join(tmp, 'subs.ass'); fs.writeFileSync(ass, buildAss2(spec, W, H, th, times));
+  const esc = (p) => p.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+  const snd = spec.sound || {}; const mid = (snd.mode !== 'mute' && snd.id && SOUNDS[snd.id]) ? snd.id : th.music;
+  const music = snd.mode !== 'mute' && SOUNDS[mid] && fs.existsSync(SOUNDS[mid]) ? SOUNDS[mid] : null;
+  const args = ['-f', 'concat', '-safe', '0', '-i', list];
+  let af; const mv = voice ? 0.18 : (snd.volume != null ? Math.max(0, Math.min(1, Number(snd.volume))) : 0.6);
+  if (music) args.push('-stream_loop', '-1', '-i', music); else args.push('-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo');
+  if (voice) { args.push('-i', voice); af = `[1:a]volume=${music ? mv : 0},aformat=sample_rates=44100:channel_layouts=stereo[m];[2:a]adelay=400|400,aformat=sample_rates=44100:channel_layouts=stereo,volume=1.6[v];[m][v]amix=inputs=2:duration=first:dropout_transition=0,afade=t=out:st=${Math.max(0, sum - 1)}:d=1[a]`; }
+  else af = `[1:a]volume=${music ? mv : 1},afade=t=out:st=${Math.max(0, sum - 1)}:d=1[a]`;
+  args.push('-filter_complex', `[0:v]subtitles='${esc(ass)}'` + (FONTS ? `:fontsdir='${esc(FONTS)}'` : '') + `[vo];${af}`, '-map', '[vo]', '-map', '[a]', '-t', sum.toFixed(2),
+    '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outFile);
+  await run(args, 300e3);
+  onProgress(99);
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
+  return outFile;
 }
 
 async function notify(job) {
