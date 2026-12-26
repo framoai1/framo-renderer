@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+# Nation Frame reel - FINAL design (NF Reel Final Design Kit, 23 Dec 2026 EAEU, Dec 17 settings, nfkit18 border).
+# Exact port of the approved builders: gen/mkreel.py + gen/meas.py (text layout), nfkit18/scripts/build4.sh
+# (main + end card), dec16_4/mkaudio.py (news bed + card SFX) and apply_border.sh (red progress border, FOLLOW=0).
+# Only the paths changed (everything is read from ./assets and ../fonts) and the clip step is automatic.
+#
+# usage: python3 build.py job.json out.mp4
+# job.json = {
+#   "nf": {"tag": "پاکستان | موسم",
+#          "intro": [[["ملک بھر میں", false], ["بارش اور برفباری", true]], [["سے", false], ["سردی", true], ["بڑھ گئی", false]]],
+#          "cards": [[[seg, gold], ...] x4]},          # exactly 4 cards, every card = a news fact (owner rule 23 Dec)
+#   "clipFiles": ["/abs/src1.mp4", ...],               # real related news video(s), already downloaded (muted here)
+#   "clipSegs": [{"file":0,"start":33,"end":36,"crop":"crop=1298:1080:280:0"}, ...]   # optional exact cut list
+#   "imageFiles": [...]                                 # only if no clip could be found (fallback, slow zoom)
+# }
+import json, os, re, subprocess, sys, tempfile, shutil
+
+HERE = os.path.dirname(os.path.abspath(__file__)); A = HERE + '/assets'; FONTS = os.path.abspath(HERE + '/../fonts')
+FF = os.environ.get('FFMPEG', 'ffmpeg'); FP = os.environ.get('FFPROBE', 'ffprobe')
+job = json.load(open(sys.argv[1], encoding='utf-8')); OUT = os.path.abspath(sys.argv[2])
+W = tempfile.mkdtemp(prefix='nfreel_')
+fc_conf = W + '/fonts.conf'
+open(fc_conf, 'w').write(f'<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><dir>{FONTS}</dir><cachedir>{W}/fcc</cachedir></fontconfig>')
+os.environ['FONTCONFIG_FILE'] = fc_conf
+def ff(*a, **k): return subprocess.run([FF, '-v', 'error', '-y', *a], check=True, **k)
+
+# ---------------------------------------------------------------- text measure (gen/meas.py)
+HDR = open(A + '/example_main.ass', encoding='utf-8').read().split('[Events]')[0] + '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
+_cache = {}
+def measure(txt, fs, scx=100):
+    k = (txt, fs, scx)
+    if k in _cache: return _cache[k]
+    m = W + '/m.ass'
+    open(m, 'w', encoding='utf-8').write(HDR.replace('PlayResX: 1080', 'PlayResX: 3000').replace('PlayResY: 1920', 'PlayResY: 1000') + f"Dialogue: 0,0:00:00.00,0:00:01.00,U,,0,0,0,,{{\\an5\\fs{fs}\\fscx{scx}\\pos(1500,500)}}{txt}\n")
+    raw = subprocess.run([FF, '-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=3000x1000:d=0.1', '-vf', f'ass={m}:fontsdir={FONTS},format=gray', '-frames:v', '1', '-f', 'rawvideo', '-'], capture_output=True).stdout
+    Wd = 3000; xs = []; ys = []
+    for y in range(0, 1000):
+        ln = raw[y * Wd:(y + 1) * Wd]
+        if ln and max(ln) > 60:
+            ys.append(y); a = next(i for i in range(Wd) if ln[i] > 60); b = Wd - 1 - next(i for i in range(Wd) if ln[Wd - 1 - i] > 60); xs += [a, b]
+    if not xs: raise SystemExit('text did not render (font missing?): ' + txt)
+    r = (min(xs), max(xs), min(ys), max(ys)); _cache[k] = r; return r
+
+# ---------------------------------------------------------------- ASS (gen/mkreel.py)
+cfg = job['nf']
+ex = open(A + '/example_main.ass', encoding='utf-8').read().split('\n'); exend = open(A + '/example_end.ass', encoding='utf-8').read()
+hdr = [l for l in ex if not l.startswith('Dialogue')]; dl = [l for l in ex if l.startswith('Dialogue')]
+def k_(r): return 0.5523 * r
+def rr(x, y, w, h, r):
+    kk = k_(r); return (f"m {x+r} {y} l {x+w-r} {y} b {x+w-r+kk} {y} {x+w} {y+r-kk} {x+w} {y+r} l {x+w} {y+h-r} "
+      f"b {x+w} {y+h-r+kk} {x+w-r+kk} {y+h} {x+w-r} {y+h} l {x+r} {y+h} b {x+r-kk} {y+h} {x} {y+h-r+kk} {x} {y+h-r} l {x} {y+r} b {x} {y+r-kk} {x+r-kk} {y} {x+r} {y}")
+def T(s): return f"0:{int(s//60):02d}:{s%60:05.2f}"
+def shp(l, t0, t1, col, path, fad): return f"Dialogue: {l},{T(t0)},{T(t1)},S,,0,0,0,,{{\\an7\\pos(0,0)\\bord0\\shad0\\1c{col}\\1a&H00&{fad}\\p1}}{path}{{\\p0}}"
+def txt(l, t0, t1, x, y, fs, col, fad, scx, s): return f"Dialogue: {l},{T(t0)},{T(t1)},U,,0,0,0,,{{\\an5\\pos({x:.1f},{y:.1f})\\fs{fs}\\1c{col}{fad}\\fscx{scx}}}{s}"
+WH = '&H00FFFFFF&'; NV = '&H004A1D0B&'; GD = '&H005CC3EE&'; RD = '&H003E26DF&'
+clean = lambda s: re.sub(r'[{}\\\n\r]', ' ', str(s)).strip()
+E = []
+tag = clean(cfg['tag']); a, b, c, d = measure(tag, 88, 105); tw = b - a; tcx = (a + b) / 2 - 1500
+ex_tag = measure('دنیا | سیاست', 88, 105); padx = (168 - (ex_tag[1] - ex_tag[0])) / 2
+bw = tw + 2 * padx; x0 = 1017 - bw
+E.append(shp(1, 0, 27, RD, rr(x0, 44, bw, 71, 8), ''))
+E.append(txt(2, 0, 27, (x0 + 1017) / 2 - tcx, 84.0, 88, WH, '', 105, tag))
+E.append(dl[2])  # photo light border
+def layout(segs, fs, scx, gap, goldpad, cx0=540):
+    ms = []
+    for s, g in segs:
+        a, b, c, d = measure(s, fs, scx); w = b - a; ms.append((s, g, w, (a + b) / 2 - 1500, (c + d) / 2 - 500, d - c))
+    tot = sum(w + (2 * goldpad if g else 0) for s, g, w, _, _, _ in ms) + gap * (len(ms) - 1)
+    R = cx0 + tot / 2; res = []
+    for s, g, w, cx, cy, h in ms:
+        ww = w + (2 * goldpad if g else 0); ic = R - ww / 2; res.append((s, g, w, ic, cx, cy, h)); R -= ww + gap
+    return res, tot
+intro = [[(clean(s), bool(g)) for s, g in line if clean(s)] for line in cfg['intro']][:2]
+fs = 200
+while True:
+    L = [layout(line, fs, 100, 33.5, 20) for line in intro]
+    if max(t for _, t in L) <= 900 or fs <= 120: break
+    fs -= 5
+ys = [1148.2, 1337.2]; starts = [0.57, 1.53]
+for li, (res, _) in enumerate(L):
+    t0 = starts[li]; fad = '\\fad(300,230)'
+    for s, g, w, ic, cx, cy, h in res:
+        if g: iy = ys[li] + cy; E.append(shp(2, t0, 7.27, GD, rr(ic - w / 2 - 20, iy - h / 2 - 20, w + 40, h + 40, 6), fad))
+        E.append(txt(3, t0, 7.27, ic - cx, ys[li], fs, NV if g else WH, fad, 100, s))
+dots = [l for l in dl if '1314' in l]
+ct = [(7.53, 12.27), (12.53, 17.27), (17.53, 22.27), (22.53, 27.0)]
+cards = [[(clean(s), bool(g)) for s, g in card if clean(s)] for card in cfg['cards']][:4]
+assert len(cards) == 4 and len(intro) == 2, 'nf reel needs 2 intro lines and 4 cards'
+for i, segs in enumerate(cards):
+    t0, t1 = ct[i]; fad = '\\fad(370,230)' if i < 3 else '\\fad(370,0)'
+    cfs = 150; csc = 115
+    while True:
+        res, tot = layout(segs, cfs, csc, 25, 16)
+        if tot <= 1000 - 48 or csc <= 90: break
+        csc -= 5
+    if tot > 1000 - 48:   # still too long at the narrowest approved scale: shrink the size (never overflow the red box)
+        while tot > 952 and cfs > 100: cfs -= 5; res, tot = layout(segs, cfs, csc, 25, 16)
+    for s, g, w, ic, cx, cy, h in res:
+        if g: E.append(shp(2, t0, t1, GD, rr(ic - w / 2 - 16, 1112, w + 32, 133, 6), fad))
+        E.append(txt(3, t0, t1, ic - cx, 1193.0, cfs, NV if g else WH, fad, csc, s))
+    E.append(shp(1, t0, t1, RD, rr(540 - tot / 2 - 24, 1094, tot + 48, 170, 10), fad))
+    for dline in [l for l in dots if T(ct[i][0]) in l]: E.append(dline)
+open(W + '/main.ass', 'w', encoding='utf-8').write('\n'.join(hdr).rstrip('\n') + '\n' + '\n'.join(E) + '\n')
+e = exend.replace('دنیا | سیاست', tag); el = e.split('\n')
+for j, l in enumerate(el):
+    if l.startswith('Dialogue') and '\\p1}' in l and '799.5' in l:
+        el[j] = re.sub(r'\\p1\}.*\{\\p0\}', '\\\\p1}' + rr(540 - bw / 2, 799.5, bw, 72, 9).replace('\\', '\\\\') + '{\\\\p0}', l)
+    if l.startswith('Dialogue') and tag in l:
+        el[j] = re.sub(r'\\pos\([^)]*\)', f'\\\\pos({540-tcx:.1f},845.0)', l)
+open(W + '/end.ass', 'w', encoding='utf-8').write('\n'.join(el))
+
+# ---------------------------------------------------------------- clip (904x752, 30 fps, >= 900 frames, muted)
+def dur(f):
+    try: return float(subprocess.run([FP, '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f], capture_output=True, text=True).stdout.strip())
+    except Exception: return 0.0
+CLIP = W + '/clip.mp4'; NEED = 30.6
+files = [f for f in job.get('clipFiles') or [] if os.path.exists(f) and dur(f) > 1.5]
+# default logo-safe crop: channel logos/tickers sit in the corners and the bottom strip -> keep the centre 80% x 84%
+DEF_CROP = os.environ.get('NF_CLIP_CROP', 'crop=trunc(iw*0.80/2)*2:trunc(ih*0.84/2)*2:trunc(iw*0.10/2)*2:trunc(ih*0.06/2)*2')
+FIT = 'scale=904:752:force_original_aspect_ratio=increase:flags=lanczos,crop=904:752'
+segs = []
+if job.get('clipSegs') and files:
+    for s in job['clipSegs']:
+        if 0 <= int(s.get('file', 0)) < len(files): segs.append((int(s.get('file', 0)), float(s['start']), float(s['end']), s.get('crop') or DEF_CROP))
+elif files:
+    # cut every source into 2.5-3.5 s shots, alternate sources, skip the first 8% (intro/titles) of each one
+    pos = [max(0.0, dur(f) * 0.08) for f in files]; ln = [dur(f) for f in files]; tot = 0.0; i = 0; guard = 0
+    while tot < NEED and guard < 200:
+        guard += 1; k = i % len(files); i += 1
+        L = 3.0 if len(files) > 1 else 4.0
+        if pos[k] + L > ln[k] - 0.3: pos[k] = max(0.0, ln[k] * 0.08)
+        if pos[k] + 1.0 > ln[k]: continue
+        e_ = min(ln[k] - 0.3, pos[k] + L); segs.append((k, pos[k], e_, DEF_CROP)); tot += e_ - pos[k]; pos[k] = e_ + 0.5
+fc = []
+if segs:
+    for i, (s, a_, b_, cr) in enumerate(segs):
+        fc.append(f"[{s}:v]trim=start={a_}:end={b_},setpts=PTS-STARTPTS,{cr},{FIT},setsar=1,fps=30[s{i}]")
+    n = len(segs)
+    fc.append(''.join(f'[s{i}]' for i in range(n)) + f"concat=n={n}:v=1:a=0,tpad=stop_mode=clone:stop_duration=3,trim=end_frame=915,format=yuv420p[v]")
+    ins = sum((['-i', f] for f in files), [])
+    ff(*ins, '-filter_complex', ';'.join(fc), '-map', '[v]', '-an', '-r', '30', '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', CLIP)
+else:
+    imgs = [f for f in job.get('imageFiles') or [] if os.path.exists(f)]
+    if not imgs: raise SystemExit('no news clip or picture for the top box')
+    per = NEED / len(imgs); parts = []
+    for i, f in enumerate(imgs):
+        fr = int(per * 30) + 1; p = W + f'/im{i}.mp4'
+        ff('-loop', '1', '-i', f, '-vf', f"scale=1808:1504:force_original_aspect_ratio=increase,crop=1808:1504,zoompan=z='min(zoom+0.0006,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={fr}:s=904x752:fps=30,setsar=1", '-frames:v', str(fr), '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', '-pix_fmt', 'yuv420p', p)
+        parts.append(p)
+    open(W + '/l.txt', 'w').write(''.join(f"file '{p}'\n" for p in parts))
+    ff('-f', 'concat', '-safe', '0', '-i', W + '/l.txt', '-vf', 'tpad=stop_mode=clone:stop_duration=3,trim=end_frame=915', '-an', '-r', '30', '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', '-pix_fmt', 'yuv420p', CLIP)
+
+# ---------------------------------------------------------------- main + end (nfkit18/scripts/build4.sh)
+ES = 810
+CM = "out_color_matrix=bt601,setparams=colorspace=smpte170m:color_primaries=bt709:color_trc=bt709"
+ff('-loop', '1', '-framerate', '30', '-i', A + '/tplM3_main_bigHeader.png', '-i', CLIP, '-loop', '1', '-i', A + '/maskM2.png', '-filter_complex',
+   f"[1]trim=end_frame=810,setpts=PTS-STARTPTS,scale=904:752:{CM},setsar=1,tpad=stop_mode=clone:stop=810,format=yuva420p[c0];[2]format=gray,trim=end_frame=820[m];[c0][m]alphamerge[c];[0][c]overlay=88:150:shortest=1,trim=end_frame=810,ass={W}/main.ass:fontsdir={FONTS},format=yuv420p[v]",
+   '-map', '[v]', '-r', '30', '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', '-colorspace', 'smpte170m', W + '/main.mp4')
+ff('-loop', '1', '-framerate', '30', '-i', A + '/tplE2_end.png', '-i', CLIP, '-loop', '1', '-i', A + '/maskE2.png', '-filter_complex',
+   f"[1]trim=start_frame={ES}:end_frame={ES+90},setpts=PTS-STARTPTS,scale=678:564:{CM},crop=644:564,setsar=1,tpad=stop_mode=clone:stop=90,format=yuva420p[c0];[2]format=gray,trim=end_frame=100[m];[c0][m]alphamerge[c];[0][c]overlay=218:288:shortest=1,trim=end_frame=90,ass={W}/end.ass:fontsdir={FONTS},format=yuv420p[v]",
+   '-map', '[v]', '-r', '30', '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', '-colorspace', 'smpte170m', W + '/end.mp4')
+
+# ---------------------------------------------------------------- audio (dec16_4/mkaudio.py, locked Dec 17 r3)
+ts = set()
+for l in open(W + '/main.ass', encoding='utf-8'):
+    m = re.match(r'Dialogue: \d+,(\d+):(\d+):([\d.]+),', l)
+    if m:
+        s = int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])
+        if s > 0.05: ts.add(round(s, 2))
+ts = sorted(ts) + [27.0]; hits = []
+for t in ts:
+    if not hits or t - hits[-1] > 0.4: hits.append(t)
+HIT = 0.40; delay = ts[0] % 1.0
+afc = [f"[0]adelay={int(delay*1000)}|{int(delay*1000)},atrim=0:30,asetpts=PTS-STARTPTS[bed]"]; lab = ['[bed]']
+for i, t in enumerate(hits):
+    dd = max(0, int((t - HIT) * 1000)); afc.append(f"[1]volume=-2dB,adelay={dd}|{dd}[s{i}]"); lab.append(f'[s{i}]')
+afc.append(''.join(lab) + f"amix=inputs={len(lab)}:normalize=0:duration=first,afade=t=out:st=28.5:d=1.5,apad=whole_dur=30,atrim=0:30[a]")
+ff('-i', A + '/NF_news_bed.wav', '-i', A + '/NF_sfx_card.wav', '-filter_complex', ';'.join(afc), '-map', '[a]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', W + '/audio.wav')
+ff('-i', W + '/main.mp4', '-i', W + '/end.mp4', '-i', W + '/audio.wav', '-filter_complex', "[0][1]concat=n=2:v=1[v];[2]atrim=0:30,asetpts=PTS-STARTPTS,apad=whole_dur=30[a]",
+   '-map', '[v]', '-map', '[a]', '-t', '30', '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', '-colorspace', 'smpte170m', '-c:a', 'aac', '-b:a', '160k', W + '/pre.mp4')
+
+# ---------------------------------------------------------------- red progress border (nfkit18 apply_border.sh, FOLLOW=0)
+# ring_main.mkv = gen_border.py output (START=16 ARRIVE=809 XF=0, lossless), ring_end.png = ring_end_full.rgba
+MX, MY, EX, EY, ARRIVE = 76, 138, 206, 276, 809
+ff('-i', W + '/pre.mp4', '-i', A + '/ring_main.mkv', '-loop', '1', '-i', A + '/ring_end.png', '-filter_complex',
+   f"[0:v]format=yuv444p[m0];[m0][1:v]overlay={MX}:{MY}:eof_action=pass:enable='lte(n,{ARRIVE})'[m1];[m1][2:v]overlay={EX}:{EY}:enable='gte(n,{ARRIVE+1})',format=yuv420p[out]",
+   '-map', '[out]', '-map', '0:a?', '-c:a', 'copy', '-frames:v', '900', '-c:v', 'libx264', '-preset', os.environ.get('NF_PRESET', 'medium'), '-profile:v', 'high', '-pix_fmt', 'yuv420p',
+   '-b:v', '5500k', '-minrate', '5500k', '-maxrate', '5500k', '-bufsize', '11000k', '-x264-params', 'nal-hrd=cbr', '-g', '60',
+   '-colorspace', 'smpte170m', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-movflags', '+faststart', OUT)
+if os.environ.get('KEEP') != '1': shutil.rmtree(W, ignore_errors=True)
+print('NF_REEL_OK', OUT, 'intro_fs', fs, 'segs', len(segs))
