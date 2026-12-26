@@ -125,7 +125,8 @@ async function designPlate(spec, extra, tmp, W, H) {
   if (!made) return null;
   await run(['-i', plate, '-vf', 'scale=540:960', '-q:v', '4', small], 30e3).catch(() => {});
   let L = null;
-  if (extra.layoutUrl && fs.existsSync(small)) L = await getJson(extra.layoutUrl, 90e3, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + KEY }, body: JSON.stringify({ image: fs.readFileSync(small).toString('base64') }) });
+  if (spec.layout && typeof spec.layout === 'object') L = spec.layout;
+  else if (extra.layoutUrl && fs.existsSync(small)) L = await getJson(extra.layoutUrl, 90e3, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + KEY }, body: JSON.stringify({ image: fs.readFileSync(small).toString('base64') }) });
   const lay = { mediaBox: (L && L.mediaBox) || [0.08, 0.08, 0.84, 0.38], textBox: (L && L.textBox) || [0.05, 0.52, 0.9, 0.2], boxColor: (L && L.boxColor) || '#f5c542', boxTextColor: (L && L.boxTextColor) || '#111111', textColor: (L && L.textColor) || '#ffffff', borderColor: (L && L.borderColor) || '', textAreaColor: (L && L.textAreaColor) || '' };
   if (!lay.textAreaColor) {   // sample the plate just left of the headline area
     const [tx, ty, , th] = lay.textBox; const b = await capture(['-i', plate, '-vf', `crop=1:1:${Math.max(0, Math.round(tx * W) - 4)}:${Math.round((ty + th / 2) * H)}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24']);
@@ -172,7 +173,80 @@ function buildAssDesign(spec, W, H, lay, times) {
   const L = (spec.scenes || []).map((s, i) => { const [a, b] = times[i]; return `Dialogue: 2,${assTime(a + 0.1)},${assTime(b)},Cap,,0,0,0,,{\\pos(${cx},${cy})\\fad(150,120)}${wrapWords(assText(s.text), per)}`; });
   return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${W}\nPlayResY: ${H}\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n${st}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${L.join('\n')}\n`;
 }
+
+// ---- v4 (26 Dec owner: "Framo abi tak video design sahi tarh sy nahi kr raha"). Exact brand templates.
+// spec.template picks one of the owner's approved FINAL designs; each lives in templates/<name>/ as the kit's own
+// builder (python3 + ffmpeg, Chrome for the MV/WL/FL/MB sheet) with the kit's own pictures, fonts and sounds:
+//   nf_reel     Nation Frame reel, 1080x1920, 30 s (NF Reel Final Design Kit 23 Dec + nfkit18 border)
+//   mf_review   Mobile Frame review, 1080x1920 (review final design kit 24 Dec)
+//   mf_compare  Mobile Frame comparison, 1080x1920 (18 Dec Moto Fix comparison design, as built 26 Dec)
+//   brand_image MV / WL / FL / MB image video, 1080x1350, 27 s (FINAL Design Kits Dec 25/26)
+// The old free-form path below stays for every other request.
+const TEMPLATE_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), 'templates');
+const TEMPLATES = ['nf_reel', 'mf_review', 'mf_compare', 'brand_image'];
+const runCmd = (cmd, args, ms, env = {}) => new Promise((resolve, reject) => {
+  const p = spawn(cmd, args, { env: { ...process.env, FFMPEG, ...env } }); let out = '', err = '';
+  const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch (_) {} reject(new Error(cmd + ' timeout')); }, ms);
+  p.stdout.on('data', (b) => { out += b; }); p.stderr.on('data', (b) => { err += b; }); p.on('error', (x) => { clearTimeout(t); reject(x); });
+  p.on('close', (c) => { clearTimeout(t); console.log(String(out).slice(-400)); c === 0 ? resolve(out) : reject(new Error((String(err).trim().split('\n').filter((l) => !/fontconfig/i.test(l)).slice(-3).join(' | ') || cmd + ' exit ' + c).slice(-300))); });
+});
+// download one input; Framo's own /api/render/* links get the renderer key
+async function fetchInput(url, file, extra, ms = 120e3) {
+  if (!url) return false;
+  const own = [extra.assetUrl, extra.ttsUrl, extra.uploadUrl].filter(Boolean).some((u) => { try { return new URL(u).host === new URL(url).host; } catch (_) { return false; } });
+  return fetchTo(url, file, ms, own ? { authorization: 'Bearer ' + KEY, ...UA } : UA);
+}
+async function ytdlp(q, file, maxSec = 600) {   // a real news video by search (YouTube may refuse runners; then Commons)
+  return new Promise((res) => {
+    const p = spawn('yt-dlp', ['-f', 'bv*[height<=720][ext=mp4]/b[height<=720]', '--no-playlist', '--max-filesize', '60M', '--match-filter', `duration < ${maxSec}`, '-o', file, '--', 'ytsearch3:' + q]);
+    const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch (_) {} res(false); }, 150e3);
+    p.on('close', () => { clearTimeout(t); res(fs.existsSync(file)); }); p.on('error', () => { clearTimeout(t); res(false); });
+  });
+}
+async function renderTemplate(spec, outFile, onProgress, extra) {
+  const T = spec.template; const tmp = outFile.replace(/\.mp4$/, '_in'); fs.mkdirSync(tmp, { recursive: true });
+  const job = { ...spec }; const extraEnv = {}; const dl = async (u, name) => { const f = path.join(tmp, name); return (await fetchInput(u, f, extra)) ? f : null; };
+  onProgress(5);
+  if (T === 'nf_reel') {
+    job.clipFiles = [];
+    for (const [i, c] of (spec.clips || []).slice(0, 4).entries()) { const f = await dl(c.url || c, 'clip' + i + '.mp4'); if (f) job.clipFiles.push(f); }
+    if (Array.isArray(spec.clipSegs)) job.clipSegs = spec.clipSegs;
+    else if ((spec.clips || []).some((c) => c && c.start != null)) {   // per-clip cut points given with the clips
+      job.clipSegs = (spec.clips || []).map((c, i) => (c && c.start != null ? { file: i, start: c.start, end: c.end, crop: c.crop } : null)).filter(Boolean);
+    }
+    if (!job.clipFiles.length && spec.clipQuery) { const f = path.join(tmp, 'yt.mp4'); if (await ytdlp(spec.clipQuery, f)) job.clipFiles.push(f); }
+    if (!job.clipFiles.length && spec.clipQuery) { const f = path.join(tmp, 'commons.vid'); if (await commonsClip(shortQ(spec.clipQuery), f)) job.clipFiles.push(f); }
+    job.imageFiles = [];
+    if (!job.clipFiles.length) for (const [i, u] of (spec.images || []).slice(0, 6).entries()) { const f = await dl(u, 'img' + i + '.jpg'); if (f) job.imageFiles.push(f); }
+    if (!job.clipFiles.length && !job.imageFiles.length && spec.clipQuery) { const f = path.join(tmp, 'c0.jpg'); if (await commonsImage(shortQ(spec.clipQuery), f, 1080)) job.imageFiles.push(f); }
+    if (!job.clipFiles.length && !job.imageFiles.length) throw new Error('no related news video or picture found for the top box');
+    if (!job.clipFiles.length) console.log('NOTE: no news video found, used pictures');
+  } else if (T === 'mf_review') {
+    job.front = await dl(spec.frontUrl, 'front.png'); job.back = await dl(spec.backUrl, 'back.png');
+    if (!job.front && !job.back) throw new Error('no official phone image (frontUrl/backUrl)');
+  } else if (T === 'mf_compare') {
+    job.imageA = await dl(spec.imageAUrl, 'a.png'); job.imageB = await dl(spec.imageBUrl, 'b.png');
+    if (!job.imageA || !job.imageB) throw new Error('both phone images are needed (imageAUrl, imageBUrl)');
+  } else if (T === 'brand_image') {
+    if (spec.photoUrl) job.photoFile = await dl(spec.photoUrl, 'photo.jpg');
+    // a newer FINAL Design Kit from Drive (same daily-kit layout: bin/ design/ media/) replaces the bundled copy
+    if (spec.kitUrl) { const k = await dl(spec.kitUrl, 'kit.tgz'); if (k) { const kd = path.join(tmp, 'kit'); fs.mkdirSync(kd, { recursive: true });
+      try { await runCmd('tar', ['xzf', k, '-C', kd], 60e3); const root = [kd, ...fs.readdirSync(kd).map((x) => path.join(kd, x))].find((d) => fs.existsSync(path.join(d, 'bin', 'bgen.py')) && fs.existsSync(path.join(d, 'design')));
+        if (root) { extraEnv.BRAND_KIT = root; console.log('using Drive kit', spec.kitName || ''); } } catch (e) { console.log('kit unpack failed, bundled kit used', e.message); } } }
+  }
+  onProgress(25);
+  fs.writeFileSync(path.join(tmp, 'job.json'), JSON.stringify(job));
+  await runCmd('python3', [path.join(TEMPLATE_DIR, T, 'build.py'), path.join(tmp, 'job.json'), outFile], 9 * 60e3, { FFPROBE: process.env.FFPROBE || 'ffprobe', ...extraEnv });
+  onProgress(95);
+  if (spec.previewOnly) {   // first look: one still frame of the finished design (the video itself is kept for a later 'go')
+    const png = outFile.replace(/\.mp4$/, '.png');
+    await run(['-ss', String(spec.previewAt != null ? spec.previewAt : (T === 'nf_reel' ? 9 : 8)), '-i', outFile, '-frames:v', '1', png], 60e3);
+  }
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
+  return outFile;
+}
 export async function renderFile(spec, outFile, onProgress = () => {}, extra = {}) {
+  if (spec && TEMPLATES.includes(spec.template)) return renderTemplate(spec, outFile, onProgress, extra);
   const [W0, H0] = String(spec.size || '1080x1920').split('x').map((n) => Math.max(240, Math.min(2160, Number(n) || 0)));
   const W = W0 || 1080, H = H0 || 1920, FPS = 30;
   const th = { ...(THEMES[spec.style] || THEMES.promo) };

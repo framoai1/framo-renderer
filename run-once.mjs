@@ -6,19 +6,24 @@ process.argv[2] = '--once-import';   // keep server.mjs from starting its HTTP s
 const { renderFile } = await import('./server.mjs');
 const job = JSON.parse(Buffer.from(process.env.SPEC_B64 || '', 'base64').toString('utf8'));
 const KEY = process.env.RENDERER_KEY || '';
-const HARD = setTimeout(async () => { console.log('hard timeout'); await status({ status: 'failed', progress: 0, error: 'render timed out' }); process.exit(1); }, 38 * 60e3);
+// 24 Dec: Framo marks a job failed 10 min after it was created, so the runner stops at 11 min too (no wasted minutes).
+const HARD = setTimeout(async () => { console.log('hard timeout'); await status({ status: 'failed', progress: 0, error: 'timeout: render took longer than 15 minutes' }); process.exit(1); }, 15 * 60e3);   // 26 Dec: templates take 3-8 min on a runner; Framo should wait 16 min (RENDER_TIMEOUT_MS=960000)
 const post = (url, body, type, ms = 60e3) => fetch(url, { method: 'POST', headers: { 'content-type': type, authorization: 'Bearer ' + KEY }, body, signal: AbortSignal.timeout(ms) }).catch((e) => { console.log('post failed', url.split('?')[0], e.message); return null; });
 const status = (s) => job.callbackUrl ? post(job.callbackUrl, JSON.stringify({ jobId: job.jobId, ...s }), 'application/json', 20e3) : null;
 try {
   console.log('job', job.jobId);
   await status({ status: 'rendering', progress: 1 });
   const out = 'out/' + job.jobId + '.mp4'; fs.mkdirSync('out', { recursive: true });
-  await renderFile(job.spec, out, () => {}, { ttsUrl: job.ttsUrl, assetUrl: job.assetUrl, layoutUrl: job.layoutUrl });
+  await renderFile(job.spec, out, () => {}, { ttsUrl: job.ttsUrl, assetUrl: job.assetUrl, layoutUrl: job.layoutUrl, uploadUrl: job.uploadUrl });
   console.log('rendered', fs.statSync(out).size, 'bytes');
   const r = await post(job.uploadUrl, fs.readFileSync(out), 'video/mp4', 120e3);
   if (!r || !r.ok) throw new Error('upload failed ' + (r && r.status));
   const j = await r.json().catch(() => ({}));
   console.log('uploaded');
-  await status({ status: 'done', progress: 100, resultUrl: j.url });
+  // 26 Dec: a preview still (spec.previewOnly) goes up too, so Framo can show the owner one frame before sending the video
+  let previewUrl;
+  const png = out.replace(/\.mp4$/, '.png');
+  if (fs.existsSync(png)) { const pr = await post(job.uploadUrl + (job.uploadUrl.includes('?') ? '&' : '?') + 'kind=preview', fs.readFileSync(png), 'image/png', 60e3); if (pr && pr.ok) previewUrl = (await pr.json().catch(() => ({}))).url; }
+  await status({ status: 'done', progress: 100, resultUrl: j.url, ...(previewUrl ? { previewUrl } : {}), ...(job.spec && job.spec.template ? { template: job.spec.template } : {}) });
 } catch (e) { console.log('failed', e.message); await status({ status: 'failed', progress: 0, error: String(e.message || e).slice(0, 300) }); clearTimeout(HARD); process.exit(1); }
 clearTimeout(HARD); process.exit(0);
