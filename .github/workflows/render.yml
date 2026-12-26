@@ -13,12 +13,24 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      # 26 Dec: Node 22 (global WebSocket for the Chrome sheet screenshot of the MV/WL/FL/MB kit)
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core > /dev/null && (cp /usr/share/fonts/truetype/noto/NotoNastaliqUrdu-*.ttf fonts/ 2>/dev/null || true)
-      - run: timeout 2400 node run-once.mjs > /dev/null 2>&1
-        timeout-minutes: 41
+          node-version: 22
+      # ffmpeg (libass) for every template, Noto fonts, yt-dlp for the NF news clip search.
+      # The design fonts (Noto Nastaliq kit copy, Merriweather Black, Poppins, DM Sans, Montserrat, Anton) are in templates/fonts
+      # and are also installed system-wide so Chrome and libass find them by name.
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core > /dev/null
+          (cp /usr/share/fonts/truetype/noto/NotoNastaliqUrdu-*.ttf fonts/ 2>/dev/null || true)
+          mkdir -p ~/.local/share/fonts && cp templates/fonts/*.ttf fonts/*.ttf ~/.local/share/fonts/ 2>/dev/null; fc-cache -f > /dev/null
+          (pipx install yt-dlp > /dev/null 2>&1 || python3 -m pip install -q --user --break-system-packages yt-dlp) || true
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+          ffmpeg -hide_banner -filters | grep -q " ass " && echo "ffmpeg libass ok"; which google-chrome || which chromium || true
+        timeout-minutes: 6
+      # Logs are kept now (no secrets are printed) so a failed render can be read in the Actions tab.
+      - run: timeout 960 node run-once.mjs
+        timeout-minutes: 17
         env:
           SPEC_B64: ${{ inputs.job }}
           RENDERER_KEY: ${{ secrets.RENDERER_KEY }}
