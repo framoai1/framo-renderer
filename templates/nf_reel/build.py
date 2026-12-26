@@ -119,13 +119,14 @@ files = [f for f in job.get('clipFiles') or [] if os.path.exists(f) and dur(f) >
 DEF_CROP = os.environ.get('NF_CLIP_CROP', 'crop=trunc(iw*0.80/2)*2:trunc(ih*0.84/2)*2:trunc(iw*0.10/2)*2:trunc(ih*0.06/2)*2')
 FIT = 'scale=904:752:force_original_aspect_ratio=increase:flags=lanczos,crop=904:752'
 segs = []
+XF = 0.25   # 27 Dec: short dissolve between news shots (was a hard cut)
 if job.get('clipSegs') and files:
     for s in job['clipSegs']:
         if 0 <= int(s.get('file', 0)) < len(files): segs.append((int(s.get('file', 0)), float(s['start']), float(s['end']), s.get('crop') or DEF_CROP))
 elif files:
     # cut every source into 2.5-3.5 s shots, alternate sources, skip the first 8% (intro/titles) of each one
     pos = [max(0.0, dur(f) * 0.08) for f in files]; ln = [dur(f) for f in files]; tot = 0.0; i = 0; guard = 0
-    while tot < NEED and guard < 200:
+    while tot - XF * max(0, len(segs) - 1) < NEED and guard < 200:
         guard += 1; k = i % len(files); i += 1
         L = 3.0 if len(files) > 1 else 4.0
         if pos[k] + L > ln[k] - 0.3: pos[k] = max(0.0, ln[k] * 0.08)
@@ -135,20 +136,42 @@ fc = []
 if segs:
     for i, (s, a_, b_, cr) in enumerate(segs):
         fc.append(f"[{s}:v]trim=start={a_}:end={b_},setpts=PTS-STARTPTS,{cr},{FIT},setsar=1,fps=30[s{i}]")
-    n = len(segs)
+    n = len(segs); ins = sum((['-i', f] for f in files), [])
+    # shots joined with a 0.25 s dissolve (offsets from the real shot lengths); plain cuts if this ffmpeg refuses it
+    xf = list(fc); cur = 's0'; off = 0.0
+    for i in range(1, n):
+        off += (segs[i - 1][2] - segs[i - 1][1]) - XF; xf.append(f"[{cur}][s{i}]xfade=transition=fade:duration={XF}:offset={off:.3f}[x{i}]"); cur = f'x{i}'
+    xf.append(f"[{cur}]tpad=stop_mode=clone:stop_duration=3,trim=end_frame=915,format=yuv420p[v]")
     fc.append(''.join(f'[s{i}]' for i in range(n)) + f"concat=n={n}:v=1:a=0,tpad=stop_mode=clone:stop_duration=3,trim=end_frame=915,format=yuv420p[v]")
-    ins = sum((['-i', f] for f in files), [])
-    ff(*ins, '-filter_complex', ';'.join(fc), '-map', '[v]', '-an', '-r', '30', '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', CLIP)
+    try:
+        if n < 2: raise RuntimeError('one shot')
+        ff(*ins, '-filter_complex', ';'.join(xf), '-map', '[v]', '-an', '-r', '30', '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', CLIP)
+    except Exception:
+        ff(*ins, '-filter_complex', ';'.join(fc), '-map', '[v]', '-an', '-r', '30', '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', CLIP)
 else:
     imgs = [f for f in job.get('imageFiles') or [] if os.path.exists(f)]
     if not imgs: raise SystemExit('no news clip or picture for the top box')
-    per = NEED / len(imgs); parts = []
+    # 27 Dec: no news video found -> every photo moves (zoom in / pan / zoom out, never one still) and the photos
+    # dissolve into each other; a single photo is shown twice with two different moves so the box never freezes.
+    if len(imgs) == 1: imgs = imgs * 2
+    XI = 0.6; per = (NEED + XI * (len(imgs) - 1)) / len(imgs); parts = []
+    MOVES = ["z='min(1.0+0.16*on/{n},1.16)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'",
+             "z='1.14':x='(iw-iw/zoom)*on/{n}':y='(ih-ih/zoom)*0.45'",
+             "z='max(1.16-0.16*on/{n},1.0)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'",
+             "z='1.14':x='(iw-iw/zoom)*(1-on/{n})':y='(ih-ih/zoom)*0.55'"]
     for i, f in enumerate(imgs):
-        fr = int(per * 30) + 1; p = W + f'/im{i}.mp4'
-        ff('-loop', '1', '-i', f, '-vf', f"scale=1808:1504:force_original_aspect_ratio=increase,crop=1808:1504,zoompan=z='min(zoom+0.0006,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={fr}:s=904x752:fps=30,setsar=1", '-frames:v', str(fr), '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', '-pix_fmt', 'yuv420p', p)
+        fr = int(per * 30) + 1; p = W + f'/im{i}.mp4'; mv = MOVES[i % len(MOVES)].format(n=fr)
+        ff('-loop', '1', '-i', f, '-vf', f"scale=1808:1504:force_original_aspect_ratio=increase,crop=1808:1504,zoompan={mv}:d={fr}:s=904x752:fps=30,setsar=1", '-frames:v', str(fr), '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', '-pix_fmt', 'yuv420p', p)
         parts.append(p)
-    open(W + '/l.txt', 'w').write(''.join(f"file '{p}'\n" for p in parts))
-    ff('-f', 'concat', '-safe', '0', '-i', W + '/l.txt', '-vf', 'tpad=stop_mode=clone:stop_duration=3,trim=end_frame=915', '-an', '-r', '30', '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', '-pix_fmt', 'yuv420p', CLIP)
+    try:
+        ins = sum((['-i', p] for p in parts), []); xf = []; cur = '0:v'; off = 0.0
+        for i in range(1, len(parts)):
+            off += per - XI; xf.append(f"[{cur}][{i}:v]xfade=transition=fade:duration={XI}:offset={off:.3f}[x{i}]"); cur = f'x{i}'
+        xf.append(f"[{cur}]tpad=stop_mode=clone:stop_duration=3,trim=end_frame=915,format=yuv420p[v]")
+        ff(*ins, '-filter_complex', ';'.join(xf), '-map', '[v]', '-an', '-r', '30', '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', CLIP)
+    except Exception:
+        open(W + '/l.txt', 'w').write(''.join(f"file '{p}'\n" for p in parts))
+        ff('-f', 'concat', '-safe', '0', '-i', W + '/l.txt', '-vf', 'tpad=stop_mode=clone:stop_duration=3,trim=end_frame=915', '-an', '-r', '30', '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', '-pix_fmt', 'yuv420p', CLIP)
 
 # ---------------------------------------------------------------- main + end (nfkit18/scripts/build4.sh)
 ES = 810
