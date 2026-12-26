@@ -12,6 +12,8 @@ import json, os, subprocess, sys, tempfile, shutil
 HERE = os.path.dirname(os.path.abspath(__file__)); A = HERE + '/assets'; FONTS = os.path.abspath(HERE + '/../fonts')
 FF = os.environ.get('FFMPEG', 'ffmpeg'); FP = os.environ.get('FFPROBE', 'ffprobe')
 job = json.load(open(sys.argv[1], encoding='utf-8')); OUT = os.path.abspath(sys.argv[2])
+for _k in ('imageA', 'imageB'):   # 27 Dec render #19: paths are made absolute before os.chdir below
+    if job.get(_k): job[_k] = os.path.abspath(job[_k])
 W = tempfile.mkdtemp(prefix='mfc_'); os.chdir(W)
 def ff(*a): subprocess.run([FF, '-v', 'error', '-y', *a], check=True)
 mf = job['mf']
