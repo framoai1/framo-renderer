@@ -1,0 +1,2 @@
+PID='11897866'
+c=dict(k='mb1',n=29,pill='DEEP QUOTE',badge='FACE YOUR FEAR',fl1='NEW DEEP QUOTES DAILY',q=['What Waits On The','Other Side Of Fear?'],ans='',answ='Your Growth!',ans2='Fear Is Where Change Begins.',head='Walk <span style=color:%s>Through Your Fear</span>'%CY,r1=('&#9829;','Do It Scared','Courage Is Not No Fear'),r2=('&#9829;','Take One Brave Step','Small Steps Still Count'),hi='Fear Shrinks When You Move.',last='Everything You Want Starts Past Your Fear.')
