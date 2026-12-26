@@ -33,6 +33,8 @@ export function pkt(iso) { // ISO -> parts in PKT (UTC+5)
     rfc: new Date(iso).toUTCString(),
   };
 }
+// 26 Dec: same markup as the live articles' <figure class="cover"> (800w q_80 / 1200w q_82 webp).
+export function mediaFitQ(file, w, h, q) { return `${SITE}/media/${file}/v1/fit/w_${w},h_${h},q_${q}/${file.replace(/\.[a-z0-9]+$/i, '')}.webp`; }
 export function mediaFit(file, w, h) { return `${SITE}/media/${file}/v1/fit/w_${w},h_${h},q_80/${file.replace(/\.[a-z0-9]+$/i, '')}.webp`; }
 
 // ---- article input --------------------------------------------------------
@@ -54,7 +56,7 @@ export function normArticle(a) {
   const firstP = (bodyHtml.match(/<p>([\s\S]*?)<\/p>/) || [])[1] || '';
   const excerpt = String(a.excerpt || firstP.replace(/<[^>]+>/g, '')).trim().slice(0, 300);
   const published = a.publishedISO ? new Date(a.publishedISO).toISOString() : new Date().toISOString();
-  return { title, slug, category, catLabel: CATS[category], bodyHtml, words, excerpt, published, coverAlt: String(a.coverAlt || title).trim(), coverFile: String(a.coverFile || '').trim(), coverUrl: String(a.coverUrl || '').trim() };
+  return { title, slug, category, catLabel: CATS[category], bodyHtml, words, excerpt, published, coverAlt: String(a.coverAlt || title).trim(), coverFile: String(a.coverFile || '').trim(), coverUrl: String(a.coverUrl || '').trim(), coverW: Number(a.coverWidth) || 0, coverH: Number(a.coverHeight) || 0 };
 }
 
 // ---- homepage parsing -----------------------------------------------------
@@ -136,7 +138,7 @@ export function buildPost(tpl, art, home, feedDesc) {
   const aA = rest.indexOf('<article id="article"'), aB = rest.indexOf('</article>', aA) + '</article>'.length;
   const mA = rest.indexOf('<!--more-news-->'), mB = rest.indexOf('<!--/more-news-->');
   if (aA < 0 || mA < aB || mB < mA) fail('template page layout not recognised');
-  const articleHtml = `<article id="article" class="article" data-prerendered="1"><a class="cat-label" href="/news.html?category=${art.category}">${art.catLabel}</a><h1>${T}</h1><div class="meta"><time datetime="${t.iso}">${t.urDateTime}</time></div><figure class="cover"><img src="${mediaFit(art.coverFile, 800, 1200)}" alt="${esc(art.coverAlt)}" width="500" height="333" fetchpriority="high"></figure><div class="body" id="body">${art.bodyHtml}</div></article>`;
+  const articleHtml = `<article id="article" class="article" data-prerendered="1"><a class="cat-label" href="/news.html?category=${art.category}">${art.catLabel}</a><h1>${T}</h1><div class="meta"><time datetime="${t.iso}">${t.urDateTime}</time></div><figure class="cover"><img srcset="${mediaFitQ(art.coverFile, 800, 1200, 80)} 800w, ${mediaFitQ(art.coverFile, 1200, 1800, 82)} 1200w" sizes="(max-width: 860px) 100vw, 1200px" decoding="async" src="${mediaFitQ(art.coverFile, 1200, 1800, 82)}" alt="${esc(art.coverAlt)}" width="800" height="${art.coverW && art.coverH ? Math.round(800 * art.coverH / art.coverW) : 533}" fetchpriority="high"></figure><div class="body" id="body">${art.bodyHtml}</div></article>`;
   const all = [home.lead, ...home.sides, ...home.cardItems];
   const prev = home.lead;
   const related = all.filter((x) => x.cat === art.catLabel).slice(0, 4);
