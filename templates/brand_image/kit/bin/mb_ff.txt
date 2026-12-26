@@ -1,0 +1,1 @@
+split[s1][s2];[s1]scale=1280:1600:force_original_aspect_ratio=increase,crop=1280:1600,boxblur=28:2[bgv];[s2]scale=-2:1350,crop=900:1350:(iw-900)*0.5:0,format=rgba[fg0];color=black:s=900x1350:r=30:d=25,format=gray,geq=lum='255*min(1\,min(X\,W-1-X)/126)'[al];[fg0][al]alphamerge[fg];[bgv][fg]overlay=190:-120:shortest=1
