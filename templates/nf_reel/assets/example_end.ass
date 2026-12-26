@@ -1,0 +1,15 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: U,Noto Nastaliq Urdu,60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1
+Style: M,Merriweather Black,40,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1
+Style: S,Arial,10,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 1,0:00:00.00,0:00:04.00,S,,0,0,0,,{\an7\pos(0,0)\bord0\shad0\1c&H003E26DF&\1a&H00&\p1}m 462.5 799.5 l 617.5 799.5 b 622.4707 799.5 626.5 803.5293 626.5 808.5 l 626.5 862.5 b 626.5 867.4707 622.4707 871.5 617.5 871.5 l 462.5 871.5 b 457.5293 871.5 453.5 867.4707 453.5 862.5 l 453.5 808.5 b 453.5 803.5293 457.5293 799.5 462.5 799.5{\p0}
+Dialogue: 2,0:00:00.00,0:00:04.00,U,,0,0,0,,{\an5\pos(548.0,845.0)\fs88\1c&H00FFFFFF&\fscx105}دنیا | سیاست
