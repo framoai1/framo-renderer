@@ -23,10 +23,10 @@ jobs:
       - run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core > /dev/null
           (cp /usr/share/fonts/truetype/noto/NotoNastaliqUrdu-*.ttf fonts/ 2>/dev/null || true)
-          mkdir -p ~/.local/share/fonts && cp templates/fonts/*.ttf fonts/*.ttf ~/.local/share/fonts/ 2>/dev/null; fc-cache -f > /dev/null
+          mkdir -p ~/.local/share/fonts && (cp templates/fonts/*.ttf ~/.local/share/fonts/ 2>/dev/null || true); (cp fonts/*.ttf fonts/*.otf ~/.local/share/fonts/ 2>/dev/null || true); (fc-cache -f > /dev/null || true)
           (pipx install yt-dlp > /dev/null 2>&1 || python3 -m pip install -q --user --break-system-packages yt-dlp) || true
           echo "$HOME/.local/bin" >> $GITHUB_PATH
-          ffmpeg -hide_banner -filters | grep -q " ass " && echo "ffmpeg libass ok"; which google-chrome || which chromium || true
+          (ffmpeg -hide_banner -filters | grep -q " ass " && echo "ffmpeg libass ok") || echo "WARN: libass check failed"; which google-chrome || which chromium || true
         timeout-minutes: 6
       # Logs are kept now (no secrets are printed) so a failed render can be read in the Actions tab.
       - run: timeout 960 node run-once.mjs
