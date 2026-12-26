@@ -82,7 +82,7 @@ function buildAss2(spec, W, H, th, times) {
   if (th.label) L.push(`Dialogue: 1,${assTime(0.3)},${assTime(T)},Tag,,0,0,0,,{\\fad(300,0)}${th.label}`);
   (spec.scenes || []).forEach((s, i) => { const [a, b] = times[i];
     L.push(`Dialogue: 2,${assTime(a + 0.15)},${assTime(b)},Cap,,0,0,0,,{\\fad(200,150)\\fscx70\\fscy70\\t(0,250,\\fscx100\\fscy100)}${wrapWords(assText(s.text), 22)}`); });
-  L.push(`Dialogue: 2,${assTime(Math.max(0, T - 2.2))},${assTime(T)},End,,0,0,0,,{\\fad(300,0)}Follow for more`);
+  // 26 Dec 22:52: no generic "Follow for more" end card (filler captions are never content)
   return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${W}\nPlayResY: ${H}\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n${st.join('\n')}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${L.join('\n')}\n`;
 }
 
@@ -204,8 +204,40 @@ async function ytdlp(q, file, maxSec = 600) {   // a real news video by search (
     p.on('close', () => { clearTimeout(t); res(fs.existsSync(file)); }); p.on('error', () => { clearTimeout(t); res(false); });
   });
 }
+// 27 Dec (render #19): phone pictures. Browser User-Agent (+ Referer for GSMArena / WhatMobile, which refuse bare bots),
+// a nationframe.site /media/ link also tried as the full Wix original, the file must really be an image (PNG/JPEG/WEBP/GIF
+// bytes), and the next link in the list is tried when one fails.
+const IMG_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+function imgHeaders(u) { let h = ''; try { h = new URL(u).host; } catch (_) {} return { 'user-agent': IMG_UA, accept: 'image/avif,image/webp,image/png,image/jpeg,*/*', ...(/gsmarena\.com$/.test(h) ? { referer: 'https://www.gsmarena.com/' } : /whatmobile\.com\.pk$/.test(h) ? { referer: 'https://www.whatmobile.com.pk/' } : /nationframe\.site$|wixstatic\.com$/.test(h) ? { referer: 'https://nationframe.site/' } : {}) }; }
+const isImageBytes = (b) => b && b.length > 1000 && ((b[0] === 0x89 && b[1] === 0x50) || (b[0] === 0xff && b[1] === 0xd8) || (b.slice(0, 4).toString() === 'RIFF' && b.slice(8, 12).toString() === 'WEBP') || b.slice(0, 3).toString() === 'GIF');
+function imageVariants(u) {
+  const s = String(u || '').trim(); if (!s) return [];
+  const m = s.match(/(?:^|nationframe\.site|wixstatic\.com)\/media\/([^\/?#"\s]+)/i);
+  const abs = /^https?:\/\//.test(s) ? s : /^\/media\//.test(s) ? 'https://nationframe.site' + s : '';
+  return [...new Set([abs, ...(m ? ['https://nationframe.site/media/' + m[1], 'https://static.wixstatic.com/media/' + m[1]] : [])].filter(Boolean))];
+}
+async function firstImage(urls, file, extra = {}, ms = 45e3) {
+  const tried = [];
+  for (const u of [...new Set(urls.flatMap(imageVariants))].slice(0, 8)) {
+    try {
+      const own = [extra.assetUrl, extra.ttsUrl, extra.uploadUrl].filter(Boolean).some((x) => { try { return new URL(x).host === new URL(u).host; } catch (_) { return false; } });
+      const r = await fetch(u, { headers: own ? { ...imgHeaders(u), authorization: 'Bearer ' + KEY } : imgHeaders(u), signal: AbortSignal.timeout(ms) });
+      if (!r.ok) { tried.push(u.slice(0, 90) + ' HTTP ' + r.status); continue; }
+      const b = Buffer.from(await r.arrayBuffer());
+      if (!isImageBytes(b)) { tried.push(u.slice(0, 90) + ' not an image (' + (r.headers.get('content-type') || '?') + ', ' + b.length + ' bytes)'); continue; }
+      fs.writeFileSync(file, b); return { file, url: u, tried };
+    } catch (e) { tried.push(u.slice(0, 90) + ' ' + String(e && e.message || e).slice(0, 40)); }
+  }
+  return { file: null, url: '', tried };
+}
+export async function phoneImages(spec, tmp, extra = {}) {
+  const f = await firstImage([spec.frontUrl, ...(spec.frontUrls || [])].filter(Boolean), path.join(path.resolve(tmp), 'front.img'), extra);
+  const b = spec.backUrl ? await firstImage([spec.backUrl], path.join(path.resolve(tmp), 'back.img'), extra) : { file: null, tried: [] };
+  return { front: f.file, back: b.file, used: [f.url, b.file ? 'back ok' : ''].filter(Boolean).join(' + '), tried: [...f.tried, ...b.tried] };
+}
 async function renderTemplate(spec, outFile, onProgress, extra) {
-  const T = spec.template; const tmp = outFile.replace(/\.mp4$/, '_in'); fs.mkdirSync(tmp, { recursive: true });
+  // 27 Dec render #19: absolute folder (run-once passes 'out/<id>.mp4'; build.py chdirs, so relative input paths were lost)
+  const T = spec.template; const tmp = path.resolve(outFile.replace(/\.mp4$/, '_in')); fs.mkdirSync(tmp, { recursive: true });
   const job = { ...spec }; const extraEnv = {}; const dl = async (u, name) => { const f = path.join(tmp, name); return (await fetchInput(u, f, extra)) ? f : null; };
   onProgress(5);
   if (T === 'nf_reel') {
@@ -229,11 +261,14 @@ async function renderTemplate(spec, outFile, onProgress, extra) {
     console.log(job.clipFiles.length ? 'CLIP_SOURCE ' + job.clipSource : 'NOTE: no news video found, used ' + job.imageFiles.length + ' pictures with motion');
     extra.mediaNote = job.clipFiles.length ? '' : 'pictures';
   } else if (T === 'mf_review') {
-    job.front = await dl(spec.frontUrl, 'front.png'); job.back = await dl(spec.backUrl, 'back.png');
-    if (!job.front && !job.back) throw new Error('no official phone image (frontUrl/backUrl)');
+    const got = await phoneImages(spec, tmp, extra);
+    job.front = got.front; job.back = got.back;
+    if (!job.front && !job.back) throw new Error('no phone image downloaded (' + got.tried.join(' | ').slice(0, 220) + ')');
+    console.log('PHONE_IMAGE ' + got.used);
   } else if (T === 'mf_compare') {
-    job.imageA = await dl(spec.imageAUrl, 'a.png'); job.imageB = await dl(spec.imageBUrl, 'b.png');
-    if (!job.imageA || !job.imageB) throw new Error('both phone images are needed (imageAUrl, imageBUrl)');
+    const a = await firstImage([spec.imageAUrl, ...(spec.imageAUrls || [])], path.join(tmp, 'a.img'), extra), b = await firstImage([spec.imageBUrl, ...(spec.imageBUrls || [])], path.join(tmp, 'b.img'), extra);
+    job.imageA = a.file; job.imageB = b.file;
+    if (!job.imageA || !job.imageB) throw new Error('both phone images are needed (imageAUrl, imageBUrl): ' + [...a.tried, ...b.tried].join(' | ').slice(0, 200));
   } else if (T === 'custom') {
     // every picture / video the design names: a link is downloaded, a search word is looked up on Wikimedia Commons
     const c = JSON.parse(JSON.stringify(spec.custom || {})); job.custom = c; job.files = {};
@@ -288,6 +323,9 @@ async function renderTemplate(spec, outFile, onProgress, extra) {
 }
 export async function renderFile(spec, outFile, onProgress = () => {}, extra = {}) {
   if (spec && TEMPLATES.includes(spec.template)) return renderTemplate(spec, outFile, onProgress, extra);
+  // 26 Dec 22:52: an owner brand design renders ONLY through its template, never as a frozen design frame + captions
+  if (spec && /^(nation\s*frame|mobile\s*frame|motivation\s*vibes?|wealth\s*loop|wealthloop|fact\s*loop|factloop|mind\s*bond|mindbond)$/i.test(String(spec.brand || '').trim()) && (spec.designSource || (spec.design && spec.design.designSource))) throw new Error('brand designs render only through their templates (no freeze-frame fallback)');
+  if (spec && Array.isArray(spec.scenes) && spec.scenes.some((x) => /^\s*(aaj\s*ki\s*khaas\s*baat|share\s*kar(ein|en|o)\s*apne\s*doston\s*se|follow\s*for\s*more)\s*[.!]*\s*$/i.test(String((x && x.text) || '')))) throw new Error('generic filler captions are not video content');
   const [W0, H0] = String(spec.size || '1080x1920').split('x').map((n) => Math.max(240, Math.min(2160, Number(n) || 0)));
   const W = W0 || 1080, H = H0 || 1920, FPS = 30;
   const th = { ...(THEMES[spec.style] || THEMES.promo) };
