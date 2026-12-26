@@ -183,7 +183,7 @@ function buildAssDesign(spec, W, H, lay, times) {
 //   brand_image MV / WL / FL / MB image video, 1080x1350, 27 s (FINAL Design Kits Dec 25/26)
 // The old free-form path below stays for every other request.
 const TEMPLATE_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), 'templates');
-const TEMPLATES = ['nf_reel', 'mf_review', 'mf_compare', 'brand_image'];
+const TEMPLATES = ['nf_reel', 'mf_review', 'mf_compare', 'brand_image', 'custom'];   // 27 Dec: custom = any design the user describes
 const runCmd = (cmd, args, ms, env = {}) => new Promise((resolve, reject) => {
   const p = spawn(cmd, args, { env: { ...process.env, FFMPEG, ...env } }); let out = '', err = '';
   const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch (_) {} reject(new Error(cmd + ' timeout')); }, ms);
@@ -198,7 +198,8 @@ async function fetchInput(url, file, extra, ms = 120e3) {
 }
 async function ytdlp(q, file, maxSec = 600) {   // a real news video by search (YouTube may refuse runners; then Commons)
   return new Promise((res) => {
-    const p = spawn('yt-dlp', ['-f', 'bv*[height<=720][ext=mp4]/b[height<=720]', '--no-playlist', '--max-filesize', '60M', '--match-filter', `duration < ${maxSec}`, '-o', file, '--', 'ytsearch3:' + q]);
+    // 27 Dec: other YouTube player clients first (runners often get the 'confirm you are not a bot' page on the default one)
+    const p = spawn('yt-dlp', ['-f', 'bv*[height<=720][ext=mp4]/b[height<=720]', '--no-playlist', '--max-filesize', '60M', '--match-filter', `duration < ${maxSec}`, '--extractor-args', 'youtube:player_client=web_safari,mweb,tv', '--socket-timeout', '20', '-o', file, '--', 'ytsearch3:' + q]);
     const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch (_) {} res(false); }, 150e3);
     p.on('close', () => { clearTimeout(t); res(fs.existsSync(file)); }); p.on('error', () => { clearTimeout(t); res(false); });
   });
@@ -214,19 +215,47 @@ async function renderTemplate(spec, outFile, onProgress, extra) {
     else if ((spec.clips || []).some((c) => c && c.start != null)) {   // per-clip cut points given with the clips
       job.clipSegs = (spec.clips || []).map((c, i) => (c && c.start != null ? { file: i, start: c.start, end: c.end, crop: c.crop } : null)).filter(Boolean);
     }
-    if (!job.clipFiles.length && spec.clipQuery) { const f = path.join(tmp, 'yt.mp4'); if (await ytdlp(spec.clipQuery, f)) job.clipFiles.push(f); }
-    if (!job.clipFiles.length && spec.clipQuery) { const f = path.join(tmp, 'commons.vid'); if (await commonsClip(shortQ(spec.clipQuery), f)) job.clipFiles.push(f); }
+    // 27 Dec (render #16 showed one grey still photo): moving footage first, from every query the worker gave
+    // (AI query, the English source headline, the topic words), YouTube then Wikimedia Commons; then free stock clips
+    // the worker found (Pexels videos, related scenes, never a logo); only then 2-3 photos with Ken Burns moves.
+    const qs = [...new Set([spec.clipQuery, ...(spec.clipQueries || [])].map((q) => String(q || '').trim()).filter(Boolean))].slice(0, 4);
+    for (const [i, q] of qs.entries()) { if (job.clipFiles.length) break; const f = path.join(tmp, 'yt' + i + '.mp4'); if (await ytdlp(q, f)) { job.clipFiles.push(f); job.clipSource = 'youtube: ' + q; } }
+    for (const [i, q] of qs.entries()) { if (job.clipFiles.length >= 2) break; const f = path.join(tmp, 'commons' + i + '.vid'); if (await commonsClip(shortQ(q), f)) { job.clipFiles.push(f); job.clipSource = (job.clipSource ? job.clipSource + ' + ' : '') + 'commons: ' + q; } }
+    if (!job.clipFiles.length) for (const [i, c] of (spec.stockClips || []).slice(0, 3).entries()) { const f = await dl(c.url || c, 'stock' + i + '.mp4'); if (f) { job.clipFiles.push(f); job.clipSource = 'stock video'; } }
     job.imageFiles = [];
     if (!job.clipFiles.length) for (const [i, u] of (spec.images || []).slice(0, 6).entries()) { const f = await dl(u, 'img' + i + '.jpg'); if (f) job.imageFiles.push(f); }
-    if (!job.clipFiles.length && !job.imageFiles.length && spec.clipQuery) { const f = path.join(tmp, 'c0.jpg'); if (await commonsImage(shortQ(spec.clipQuery), f, 1080)) job.imageFiles.push(f); }
+    if (!job.clipFiles.length) for (const [i, q] of qs.entries()) { if (job.imageFiles.length >= 3) break; const f = path.join(tmp, 'c' + i + '.jpg'); if (await commonsImage(shortQ(q), f, 1080)) job.imageFiles.push(f); }
     if (!job.clipFiles.length && !job.imageFiles.length) throw new Error('no related news video or picture found for the top box');
-    if (!job.clipFiles.length) console.log('NOTE: no news video found, used pictures');
+    console.log(job.clipFiles.length ? 'CLIP_SOURCE ' + job.clipSource : 'NOTE: no news video found, used ' + job.imageFiles.length + ' pictures with motion');
+    extra.mediaNote = job.clipFiles.length ? '' : 'pictures';
   } else if (T === 'mf_review') {
     job.front = await dl(spec.frontUrl, 'front.png'); job.back = await dl(spec.backUrl, 'back.png');
     if (!job.front && !job.back) throw new Error('no official phone image (frontUrl/backUrl)');
   } else if (T === 'mf_compare') {
     job.imageA = await dl(spec.imageAUrl, 'a.png'); job.imageB = await dl(spec.imageBUrl, 'b.png');
     if (!job.imageA || !job.imageB) throw new Error('both phone images are needed (imageAUrl, imageBUrl)');
+  } else if (T === 'custom') {
+    // every picture / video the design names: a link is downloaded, a search word is looked up on Wikimedia Commons
+    const c = JSON.parse(JSON.stringify(spec.custom || {})); job.custom = c; job.files = {};
+    const sc = (c.scenes || []).filter((x) => x && typeof x === 'object');
+    const want = spec.previewOnly ? [sc[Math.min(sc.length - 1, Math.max(0, Number(spec.previewScene) || 0))]].filter(Boolean) : sc;
+    let n = 0;
+    const get = async (o, kind) => {
+      if (!o) return; let key = String(o.src || o.url || '');
+      if (!key && o.query) { key = 'q:' + String(o.query).slice(0, 80); o.src = key; }
+      if (!key || job.files[key] || n >= 16) return; n++;
+      const f = path.join(tmp, 'm' + n + (kind === 'video' ? '.vid' : '.img'));
+      let ok = false;
+      if (key.startsWith('q:')) ok = kind === 'video' ? (await commonsClip(shortQ(key.slice(2)), f)) || false : await commonsImage(shortQ(key.slice(2)), f, 1080);
+      else ok = await fetchInput(key, f, extra);
+      if (!ok && kind === 'video' && key.startsWith('q:')) { const g = f.replace(/\.vid$/, '.img'); if (await commonsImage(shortQ(key.slice(2)), g, 1080)) { job.files[key] = g; o.type = 'image'; return; } }
+      if (ok) job.files[key] = f; else console.log('NOTE: not found', kind, key.slice(0, 80));
+    };
+    for (const s0 of want) {
+      if (s0.bg && (s0.bg.type === 'image' || s0.bg.type === 'video')) await get(s0.bg, s0.bg.type);
+      for (const e of (s0.elements || [])) if (e && (e.type === 'image' || e.type === 'logo')) await get(e, 'image');
+    }
+    job.previewOnly = !!spec.previewOnly; job.previewScene = Number(spec.previewScene) || 0;
   } else if (T === 'brand_image') {
     if (spec.photoUrl) job.photoFile = await dl(spec.photoUrl, 'photo.jpg');
     // a newer FINAL Design Kit from Drive (same daily-kit layout: bin/ design/ media/) replaces the bundled copy
@@ -237,6 +266,18 @@ async function renderTemplate(spec, outFile, onProgress, extra) {
   onProgress(25);
   fs.writeFileSync(path.join(tmp, 'job.json'), JSON.stringify(job));
   await runCmd('python3', [path.join(TEMPLATE_DIR, T, 'build.py'), path.join(tmp, 'job.json'), outFile], 9 * 60e3, { FFPROBE: process.env.FFPROBE || 'ffprobe', ...extraEnv });
+  onProgress(90);
+  if (T === 'custom' && spec.previewOnly) { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {} return outFile.replace(/\.mp4$/, '.png'); }   // custom preview: one still, no video yet
+  // 27 Dec: voice-over only when the user asked for it (spec.voiceover); the anchor's narration is one recording made
+  // by Framo (Gemini TTS), placed line by line on the scene timing, music ducked under it.
+  if (spec.voiceover && spec.voiceover.url) {
+    const vf = await dl(spec.voiceover.url, 'voice.wav');
+    if (!vf) throw new Error('voice-over audio could not be downloaded');
+    fs.writeFileSync(path.join(tmp, 'slots.json'), JSON.stringify(spec.voiceover.slots || []));
+    const vo = outFile.replace(/\.mp4$/, '_vo.mp4');
+    await runCmd('python3', [path.join(TEMPLATE_DIR, 'lib', 'voiceover.py'), outFile, vf, path.join(tmp, 'slots.json'), vo], 3 * 60e3, { FFPROBE: process.env.FFPROBE || 'ffprobe' });
+    fs.renameSync(vo, outFile);
+  }
   onProgress(95);
   if (spec.previewOnly) {   // first look: one still frame of the finished design (the video itself is kept for a later 'go')
     const png = outFile.replace(/\.mp4$/, '.png');
@@ -324,6 +365,14 @@ export async function renderFile(spec, outFile, onProgress = () => {}, extra = {
   args.push('-filter_complex', `[0:v]` + priceCardFilter(spec.priceCard, W, H).replace(/^,/, '') + (spec.priceCard && spec.priceCard.price ? ',' : '') + `subtitles='${esc(ass)}'` + (FONTS ? `:fontsdir='${esc(FONTS)}'` : '') + `[vo];${af}`, '-map', '[vo]', '-map', '[a]', '-t', sum.toFixed(2),
     '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outFile);
   await run(args, Math.max(300e3, sum * 4e3));
+  if (spec.voiceover && spec.voiceover.url) {   // 27 Dec: voice-over added later to an older free-form video (revision)
+    const vf = path.join(tmp, 'vo.wav');
+    if (!(await fetchInput(spec.voiceover.url, vf, extra))) throw new Error('voice-over audio could not be downloaded');
+    fs.writeFileSync(path.join(tmp, 'slots.json'), JSON.stringify(spec.voiceover.slots || []));
+    const vo = outFile.replace(/\.mp4$/, '_vo.mp4');
+    await runCmd('python3', [path.join(TEMPLATE_DIR, 'lib', 'voiceover.py'), outFile, vf, path.join(tmp, 'slots.json'), vo], 3 * 60e3, { FFPROBE: process.env.FFPROBE || 'ffprobe' });
+    fs.renameSync(vo, outFile);
+  }
   onProgress(99);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
   return outFile;

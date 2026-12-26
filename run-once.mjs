@@ -14,7 +14,17 @@ try {
   console.log('job', job.jobId);
   await status({ status: 'rendering', progress: 1 });
   const out = 'out/' + job.jobId + '.mp4'; fs.mkdirSync('out', { recursive: true });
-  await renderFile(job.spec, out, () => {}, { ttsUrl: job.ttsUrl, assetUrl: job.assetUrl, layoutUrl: job.layoutUrl, uploadUrl: job.uploadUrl });
+  const extra = { ttsUrl: job.ttsUrl, assetUrl: job.assetUrl, layoutUrl: job.layoutUrl, uploadUrl: job.uploadUrl };
+  await renderFile(job.spec, out, () => {}, extra);
+  // 27 Dec: a custom design preview is one PNG (no video yet): upload it as the preview and report it as the result
+  if (job.spec && job.spec.template === 'custom' && job.spec.previewOnly) {
+    const png = out.replace(/\.mp4$/, '.png'); if (!fs.existsSync(png)) throw new Error('preview picture was not made');
+    const pr = await post(job.uploadUrl + (job.uploadUrl.includes('?') ? '&' : '?') + 'kind=preview', fs.readFileSync(png), 'image/png', 60e3);
+    if (!pr || !pr.ok) throw new Error('preview upload failed ' + (pr && pr.status));
+    const pu = (await pr.json().catch(() => ({}))).url; if (!pu) throw new Error('preview upload gave no link');
+    await status({ status: 'done', progress: 100, resultUrl: pu, previewUrl: pu, template: 'custom', previewStill: true });
+    clearTimeout(HARD); process.exit(0);
+  }
   console.log('rendered', fs.statSync(out).size, 'bytes');
   const r = await post(job.uploadUrl, fs.readFileSync(out), 'video/mp4', 120e3);
   if (!r || !r.ok) throw new Error('upload failed ' + (r && r.status));
@@ -24,6 +34,6 @@ try {
   let previewUrl;
   const png = out.replace(/\.mp4$/, '.png');
   if (fs.existsSync(png)) { const pr = await post(job.uploadUrl + (job.uploadUrl.includes('?') ? '&' : '?') + 'kind=preview', fs.readFileSync(png), 'image/png', 60e3); if (pr && pr.ok) previewUrl = (await pr.json().catch(() => ({}))).url; }
-  await status({ status: 'done', progress: 100, resultUrl: j.url, ...(previewUrl ? { previewUrl } : {}), ...(job.spec && job.spec.template ? { template: job.spec.template } : {}) });
+  await status({ status: 'done', progress: 100, resultUrl: j.url, ...(previewUrl ? { previewUrl } : {}), ...(job.spec && job.spec.template ? { template: job.spec.template } : {}), ...(extra.mediaNote ? { mediaNote: extra.mediaNote } : {}) });
 } catch (e) { console.log('failed', e.message); await status({ status: 'failed', progress: 0, error: String(e.message || e).slice(0, 300) }); clearTimeout(HARD); process.exit(1); }
 clearTimeout(HARD); process.exit(0);
