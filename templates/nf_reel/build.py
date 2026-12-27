@@ -90,13 +90,13 @@ for i, segs in enumerate(cards):
     t0, t1 = ct[i]; fad = '\\fad(370,230)' if i < 3 else '\\fad(370,0)'
     cfs = 150; csc = 115
     while True:
-        res, tot = layout(segs, cfs, csc, 25, 16)
-        if tot <= 1000 - 48 or csc <= 90: break
+        res, tot = layout(segs, cfs, csc, 34, 18)
+        if tot <= 860 or csc <= 90: break
         csc -= 5
-    if tot > 1000 - 48:   # still too long at the narrowest approved scale: shrink the size (never overflow the red box)
-        while tot > 952 and cfs > 100: cfs -= 5; res, tot = layout(segs, cfs, csc, 25, 16)
+    if tot > 860:   # still too long at the narrowest approved scale: shrink the size (nfsub 27 Dec: the red bar stays inside the photo frame width, never near the screen edge)
+        while tot > 860 and cfs > 90: cfs -= 5; res, tot = layout(segs, cfs, csc, 34, 18)
     for s, g, w, ic, cx, cy, h in res:
-        if g: E.append(shp(2, t0, t1, GD, rr(ic - w / 2 - 16, 1112, w + 32, 133, 6), fad))
+        if g: E.append(shp(2, t0, t1, GD, rr(ic - w / 2 - 18, 1112, w + 36, 133, 6), fad))   # 34 px clear gap to the next word
         E.append(txt(3, t0, t1, ic - cx, 1193.0, cfs, NV if g else WH, fad, csc, s))
     E.append(shp(1, t0, t1, RD, rr(540 - tot / 2 - 24, 1094, tot + 48, 170, 10), fad))
     for dline in [l for l in dots if T(ct[i][0]) in l]: E.append(dline)
