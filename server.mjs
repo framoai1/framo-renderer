@@ -230,6 +230,16 @@ async function firstImage(urls, file, extra = {}, ms = 45e3) {
   }
   return { file: null, url: '', tried };
 }
+export async function brandPhoto(spec, tmp, extra = {}) {
+  const pid = String(spec.photoId || '').replace(/\D/g, '');
+  if (pid === '3760694' || /3760694/.test(String(spec.photoUrl || ''))) return { ok: false, error: 'kit sample photo refused (no topic photo)' };
+  if (spec.photoUrl) { const g = await firstImage([spec.photoUrl], path.join(path.resolve(tmp), 'photo.img'), extra);
+    if (g.file) return { ok: true, file: g.file }; if (pid) return { ok: true, file: null };   // Pexels id: the sheet loads it itself
+    return { ok: false, error: 'topic photo did not download (' + g.tried.join(' | ').slice(0, 200) + ')' }; }
+  if (pid) return { ok: true, file: null };
+  if (spec.requirePhoto) return { ok: false, error: 'no topic photo in the spec' };
+  return { ok: true, file: null };   // old specs (before 27 Dec) keep the old behaviour
+}
 export async function phoneImages(spec, tmp, extra = {}) {
   const f = await firstImage([spec.frontUrl, ...(spec.frontUrls || [])].filter(Boolean), path.join(path.resolve(tmp), 'front.img'), extra);
   const b = spec.backUrl ? await firstImage([spec.backUrl], path.join(path.resolve(tmp), 'back.img'), extra) : { file: null, tried: [] };
@@ -292,7 +302,10 @@ async function renderTemplate(spec, outFile, onProgress, extra) {
     }
     job.previewOnly = !!spec.previewOnly; job.previewScene = Number(spec.previewScene) || 0;
   } else if (T === 'brand_image') {
-    if (spec.photoUrl) job.photoFile = await dl(spec.photoUrl, 'photo.jpg');
+    // 27 Dec brandphoto: the topic photo of THIS video (browser UA, real image bytes). A video that asked for a photo
+    // never falls back to the kit's sample couple photo: no photo -> the job fails with the reason.
+    const bp = await brandPhoto(spec, tmp, extra); if (bp.file) job.photoFile = bp.file;
+    if (!bp.ok) throw new Error(bp.error);
     // a newer FINAL Design Kit from Drive (same daily-kit layout: bin/ design/ media/) replaces the bundled copy
     if (spec.kitUrl) { const k = await dl(spec.kitUrl, 'kit.tgz'); if (k) { const kd = path.join(tmp, 'kit'); fs.mkdirSync(kd, { recursive: true });
       try { await runCmd('tar', ['xzf', k, '-C', kd], 60e3); const root = [kd, ...fs.readdirSync(kd).map((x) => path.join(kd, x))].find((d) => fs.existsSync(path.join(d, 'bin', 'bgen.py')) && fs.existsSync(path.join(d, 'design')));
