@@ -33,7 +33,11 @@ h = [tc(h[0]), tc(h[1] if len(h) > 1 else '')]
 t1 = [tc(x) for x in (T.get('tip1') or ['', ''])][:2]; t2 = [tc(x) for x in (T.get('tip2') or ['', ''])][:2]
 F = dict(answ=tc(T.get('answer')), ans2=tc(T.get('answer2')), hi=tc(T.get('highlight')), last=tc(T.get('last')), badge=up(T.get('badge') or ''))
 n = int(job.get('series') or 1)
-pid = re.sub(r'\D', '', str(job.get('photoId') or '')) or '3760694'
+pf0 = job.get('photoFile'); pid = re.sub(r'\D', '', str(job.get('photoId') or ''))
+# 27 Dec brandphoto: every video needs its own topic photo; the kit's sample couple (3760694) is never a fallback
+if (job.get('requirePhoto') and not pid and not (pf0 and os.path.exists(pf0))) or (job.get('requirePhoto') and pid == '3760694' and not (pf0 and os.path.exists(pf0))):
+    sys.exit('BRAND_ERR no topic photo (the kit sample photo is never used)')
+pid = pid or '3760694'   # placeholder only: a photoFile replaces it in the sheet below
 pos = str(job.get('photoPos') or ('50% 40%' if B == 'fl' else '50% 30%'))
 W = tempfile.mkdtemp(prefix='brand_'); spec = W + '/spec.py'; R = repr
 if B in ('mv', 'wl'):
@@ -70,8 +74,9 @@ if not job.get('showNumber'): t = re.sub(r'(>[A-Z][A-Z &]*?) #\d+(</div>)', r'\1
 # topic photo given as a file: embed it in place of the Pexels link
 pf = job.get('photoFile')
 if pf and os.path.exists(pf):
-    mime = 'image/png' if pf.lower().endswith('.png') else 'image/jpeg'
-    data = 'data:%s;base64,%s' % (mime, base64.b64encode(open(pf, 'rb').read()).decode())
+    raw_b = open(pf, 'rb').read()
+    mime = 'image/png' if raw_b[:4] == b'\x89PNG' else 'image/webp' if raw_b[8:12] == b'WEBP' else 'image/jpeg'
+    data = 'data:%s;base64,%s' % (mime, base64.b64encode(raw_b).decode())
     t = re.sub(r'https://images\.pexels\.com/photos/\d+/pexels-photo-\d+\.jpeg(\?[^"\')\s]*)?', data, t)
 open(html, 'w', encoding='utf-8').write(t)
 png = W + '/sheet.png'
