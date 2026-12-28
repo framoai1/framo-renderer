@@ -192,7 +192,7 @@ export async function voiceFile(spec, tmp, extra) {
     const cfgF = path.join(tmp, 'tts.json'); const wav = path.join(tmp, 'voice_tts.wav');
     fs.writeFileSync(cfgF, JSON.stringify({ lines: vo.lines, lang: vo.lang || 'ur', voiceName: vo.voiceName || '', rate: vo.rate || '', pitch: vo.pitch || '', piper: vo.piper || '' }));
     try {
-      const out = await runCmd('python3', [path.join(TEMPLATE_DIR, 'lib', 'tts.py'), cfgF, wav], 4 * 60e3, { FFPROBE: process.env.FFPROBE || 'ffprobe' });
+      const out = await runCmd('python3', [path.join(TEMPLATE_DIR, 'lib', 'tts.py'), cfgF, wav], 6 * 60e3, { FFPROBE: process.env.FFPROBE || 'ffprobe' });
       const m = String(out).match(/TTS_OK engine=(\S+) voice=(\S+)/);
       const ew = String(out).match(/\(edge-tts: ([^\n]*)\)\s*$/m);   // 28 Dec: why edge-tts was not used (sent back to Framo + kept in the log)
       console.log('tts:', String(out).split('\n').filter((l) => /TTS_|edge try/.test(l)).join(' | ').slice(0, 600));
@@ -214,7 +214,8 @@ const runCmd = (cmd, args, ms, env = {}) => new Promise((resolve, reject) => {
   const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, FFMPEG, ...env } }); let out = '', err = '';
   const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch (_) {} reject(new Error(cmd + ' timeout')); }, ms);
   p.stdout.on('data', (b) => { out += b; }); p.stderr.on('data', (b) => { err += b; }); p.on('error', (x) => { clearTimeout(t); reject(x); });
-  p.on('close', (c) => { clearTimeout(t); console.log(String(out).slice(-400)); c === 0 ? resolve(out) : reject(new Error((String(err).trim().split('\n').filter((l) => !/fontconfig/i.test(l)).slice(-3).join(' | ') || cmd + ' exit ' + c).slice(-300))); });
+  p.on('close', (c) => { clearTimeout(t); for (const l of String(out).split('\n')) if (/^::(notice|warning|error) /.test(l)) console.log(l);   // 28 Dec voicefix: GitHub annotations from tts.py reach the run page
+    console.log(String(out).slice(-400)); c === 0 ? resolve(out) : reject(new Error((String(err).trim().split('\n').filter((l) => !/fontconfig/i.test(l)).slice(-3).join(' | ') || cmd + ' exit ' + c).slice(-300))); });
 });
 // download one input; Framo's own /api/render/* links get the renderer key
 async function fetchInput(url, file, extra, ms = 120e3) {
@@ -267,8 +268,25 @@ export async function brandPhoto(spec, tmp, extra = {}) {
   if (spec.requirePhoto) return { ok: false, error: 'no topic photo in the spec' };
   return { ok: true, file: null };   // old specs (before 27 Dec) keep the old behaviour
 }
+// 28 Dec mfzoom (owner: the phone must fill its box and stay sharp): every candidate picture is downloaded and the
+// one with the MOST pixels is used (was: the first that downloaded, often a 160x212 thumbnail that blurred when enlarged).
+async function imgDims(f) {
+  try { const o = await new Promise((res) => { const p = spawn(process.env.FFPROBE || 'ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', f], { stdio: ['ignore', 'pipe', 'ignore'] }); let o = ''; p.stdout.on('data', (d) => { o += d; }); p.on('close', () => res(o)); p.on('error', () => res('')); });
+    const [w, h] = String(o).trim().split(',').map(Number); return w > 0 && h > 0 ? { w, h } : null; } catch (_) { return null; }
+}
+async function bestImage(urls, file, extra = {}) {
+  const list = [...new Set(urls.filter(Boolean))].slice(0, 6); const tried = []; let best = null;
+  for (const [i, u] of list.entries()) {
+    const g = await firstImage([u], file + '.c' + i, extra, 30e3); tried.push(...g.tried); if (!g.file) continue;
+    const d = await imgDims(g.file); console.log('PHONE_CANDIDATE', d ? d.w + 'x' + d.h : '?', g.url.slice(0, 120));
+    if (d && (!best || d.w * d.h > best.d.w * best.d.h)) best = { d, url: g.url, f: g.file };
+    else if (!best) best = { d: d || { w: 0, h: 0 }, url: g.url, f: g.file };
+  }
+  if (!best) return { file: null, url: '', tried };
+  fs.copyFileSync(best.f, file); console.log('PHONE_IMAGE_BEST', best.d.w + 'x' + best.d.h, best.url.slice(0, 120)); return { file, url: best.url + ' (' + best.d.w + 'x' + best.d.h + ')', tried };
+}
 export async function phoneImages(spec, tmp, extra = {}) {
-  const f = await firstImage([spec.frontUrl, ...(spec.frontUrls || [])].filter(Boolean), path.join(path.resolve(tmp), 'front.img'), extra);
+  const f = await bestImage([spec.frontUrl, ...(spec.frontUrls || [])].filter(Boolean), path.join(path.resolve(tmp), 'front.img'), extra);
   const b = spec.backUrl ? await firstImage([spec.backUrl], path.join(path.resolve(tmp), 'back.img'), extra) : { file: null, tried: [] };
   return { front: f.file, back: b.file, used: [f.url, b.file ? 'back ok' : ''].filter(Boolean).join(' + '), tried: [...f.tried, ...b.tried] };
 }
