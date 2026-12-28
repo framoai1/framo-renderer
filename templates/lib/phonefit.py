@@ -89,3 +89,21 @@ def canvas(parts, box_w, box_h, dst, gap=16):
     fc[-1] = fc[-1].rsplit('[', 1)[0] + ',format=rgba'
     _ff(*args, '-filter_complex', ';'.join(fc), '-frames:v', '1', dst)
     return dst
+
+
+def thumb(src, n=32):
+    """28 Dec mfzoom2: tiny grey thumbnail (n x n raw bytes) for a 'same picture?' check."""
+    try:
+        r = subprocess.run([FF, '-v', 'error', '-i', src, '-vf', 'scale=%d:%d,format=gray' % (n, n), '-frames:v', '1', '-f', 'rawvideo', '-'], capture_output=True, timeout=30)
+        return r.stdout if len(r.stdout) == n * n else b''
+    except Exception:
+        return b''
+
+
+def same_picture(a, b, thr=14.0):
+    """True when two files show the same picture (other size / link / compression). Mean grey difference of 32x32 thumbs."""
+    ta, tb = thumb(a), thumb(b)
+    if not ta or not tb: return False
+    d = sum(abs(x - y) for x, y in zip(ta, tb)) / len(ta)
+    print('PHONEFIT same-check diff %.1f (thr %.0f)' % (d, thr), flush=True)
+    return d < thr
