@@ -26,7 +26,7 @@ import hashlib
 def _md5(f):
     with open(f, 'rb') as h: return hashlib.md5(h.read()).hexdigest()
 # 28 Dec mfzoom: the same picture under two links (front + back) counts as ONE picture (card 1 showed it twice)
-same = bool(fr and bk and (os.path.realpath(fr) == os.path.realpath(bk) or _md5(fr) == _md5(bk)))
+same = bool(fr and bk and (os.path.realpath(fr) == os.path.realpath(bk) or _md5(fr) == _md5(bk) or phonefit.same_picture(fr, bk)))   # mfzoom2: also the same photo at another size/link
 fr = fr or bk; bk = bk or fr
 if not fr: raise SystemExit('no phone image')
 # 28 Dec mfzoom (owner): the phone fills the white box top to bottom with a small even margin. White box in base.png =
