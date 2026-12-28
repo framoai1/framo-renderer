@@ -83,15 +83,23 @@ def piper_line(pv, text, out_wav, tmp):
 
 
 def join(parts, out):
-    """line1 + 1 s silence + line2 ... (mono s16le 24 kHz)"""
+    """line1 + 1 s silence + line2 ... (mono s16le 24 kHz). 28 Dec sync fix: also writes <out>.json with each
+    line's exact start/end in the joined file, so voiceover.py places every line on its own slide."""
     sil = b'\x00\x00' * RATE
+    marks = []; pos = RATE // 4
     with wave.open(out, 'wb') as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE)
         w.writeframes(b'\x00\x00' * (RATE // 4))
         for i, p in enumerate(parts):
             with wave.open(p, 'rb') as r:
-                w.writeframes(r.readframes(r.getnframes()))
-            w.writeframes(sil if i < len(parts) - 1 else b'\x00\x00' * (RATE // 2))
+                n = r.getnframes(); w.writeframes(r.readframes(n))
+            marks.append({'start': pos / RATE, 'end': (pos + n) / RATE}); pos += n
+            gap = RATE if i < len(parts) - 1 else RATE // 2
+            w.writeframes(b'\x00\x00' * gap); pos += gap
+    try:
+        json.dump({'lines': marks}, open(out + '.json', 'w'))
+    except Exception:
+        pass
 
 
 def main():

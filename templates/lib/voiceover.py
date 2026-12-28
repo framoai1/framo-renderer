@@ -26,12 +26,22 @@ def speech_pieces(f, total):
     if total - cur > 0.25: pieces.append((cur, total))
     return pieces
 
-pieces = speech_pieces(voice, ND); fc = []; labels = []
+# 28 Dec sync fix (owner: the voice read each card before it appeared): tts.py's exact per-line marks are used
+# first; silence detection only when they are missing. Each line starts LEAD s after its slide appears.
+LEAD = float(os.environ.get('VO_LEAD', '0.4'))
+pieces = []
+try:
+    pieces = [(float(m['start']), float(m['end'])) for m in json.load(open(voice + '.json'))['lines']]
+except Exception:
+    pieces = []
+if not pieces or len(pieces) != len(slots):
+    pieces = speech_pieces(voice, ND)
+fc = []; labels = []
 if slots and len(pieces) == len(slots):
     for i, ((a, b), s) in enumerate(zip(pieces, slots)):
-        room = max(0.8, float(s.get('end', s['at'] + 4)) - float(s['at']) - 0.15); ln = b - a
+        room = max(0.8, float(s.get('end', s['at'] + 4)) - float(s['at']) - LEAD - 0.15); ln = b - a
         tempo = min(1.25, max(1.0, ln / room))
-        d = int(max(0, float(s['at'])) * 1000)
+        d = int(max(0, float(s['at']) + LEAD) * 1000)
         fc.append(f"[1:a]atrim={max(0, a - 0.05):.3f}:{b + 0.08:.3f},asetpts=PTS-STARTPTS,atempo={tempo:.3f},adelay={d}|{d}[p{i}]"); labels.append(f'[p{i}]')
     fc.append(''.join(labels) + f"amix=inputs={len(labels)}:normalize=0:duration=longest,aformat=sample_rates=48000:channel_layouts=stereo[vo]")
     mode = f'synced {len(labels)} lines'
