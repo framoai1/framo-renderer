@@ -183,6 +183,30 @@ function buildAssDesign(spec, W, H, lay, times) {
 //   brand_image MV / WL / FL / MB image video, 1080x1350, 27 s (FINAL Design Kits Dec 25/26)
 // The old free-form path below stays for every other request.
 const TEMPLATE_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), 'templates');
+// 28 Dec 2026 (owner): the voice-over is spoken HERE: edge-tts (ur-PK-AsadNeural / English voice) with retries ->
+// offline Piper ur_PK-fasih-medium -> the old recording from Framo (spec.voiceover.url, Gemini, only when sent) ->
+// no voice (the video still goes out and Framo tells the owner). extra.voiceNote says which one was used.
+export async function voiceFile(spec, tmp, extra) {
+  const vo = spec.voiceover || {}; const notes = [];
+  if (Array.isArray(vo.lines) && vo.lines.some((l) => String(l || '').trim())) {
+    const cfgF = path.join(tmp, 'tts.json'); const wav = path.join(tmp, 'voice_tts.wav');
+    fs.writeFileSync(cfgF, JSON.stringify({ lines: vo.lines, lang: vo.lang || 'ur', voiceName: vo.voiceName || '', rate: vo.rate || '', piper: vo.piper || '' }));
+    try {
+      const out = await runCmd('python3', [path.join(TEMPLATE_DIR, 'lib', 'tts.py'), cfgF, wav], 4 * 60e3, { FFPROBE: process.env.FFPROBE || 'ffprobe' });
+      const m = String(out).match(/TTS_OK engine=(\S+) voice=(\S+)/);
+      if (fs.existsSync(wav) && fs.statSync(wav).size > 4000) { extra.voiceNote = m ? m[1] + ' ' + m[2] : 'edge-tts'; return wav; }
+      notes.push('speech file empty');
+    } catch (e) { notes.push(String(e.message || e).replace(/^TTS_FAIL\s*/, '').slice(0, 200)); }
+  }
+  if (vo.url) {
+    const vf = path.join(tmp, 'voice.wav');
+    if (await fetchInput(vo.url, vf, extra)) { extra.voiceNote = 'gemini-backup'; return vf; }
+    notes.push('backup recording did not download');
+  }
+  extra.voiceNote = ('none: ' + (notes.join('; ') || 'no narration')).slice(0, 160);
+  console.log('voice-over skipped:', extra.voiceNote);
+  return null;
+}
 const TEMPLATES = ['nf_reel', 'mf_review', 'mf_compare', 'brand_image', 'custom'];   // 27 Dec: custom = any design the user describes
 const runCmd = (cmd, args, ms, env = {}) => new Promise((resolve, reject) => {
   const p = spawn(cmd, args, { env: { ...process.env, FFMPEG, ...env } }); let out = '', err = '';
@@ -233,7 +257,8 @@ async function firstImage(urls, file, extra = {}, ms = 45e3) {
 export async function brandPhoto(spec, tmp, extra = {}) {
   const pid = String(spec.photoId || '').replace(/\D/g, '');
   if (pid === '3760694' || /3760694/.test(String(spec.photoUrl || ''))) return { ok: false, error: 'kit sample photo refused (no topic photo)' };
-  if (spec.photoUrl) { const g = await firstImage([spec.photoUrl], path.join(path.resolve(tmp), 'photo.img'), extra);
+  // 27 Dec photofix: spec.photoUrl is Framo's own copy (/api/render/asset?photo=1, RENDERER_KEY); spec.photoUrls = direct fallbacks
+  if (spec.photoUrl) { const g = await firstImage([spec.photoUrl, ...(Array.isArray(spec.photoUrls) ? spec.photoUrls : [])].filter(Boolean), path.join(path.resolve(tmp), 'photo.img'), extra);
     if (g.file) return { ok: true, file: g.file }; if (pid) return { ok: true, file: null };   // Pexels id: the sheet loads it itself
     return { ok: false, error: 'topic photo did not download (' + g.tried.join(' | ').slice(0, 200) + ')' }; }
   if (pid) return { ok: true, file: null };
@@ -316,11 +341,10 @@ async function renderTemplate(spec, outFile, onProgress, extra) {
   await runCmd('python3', [path.join(TEMPLATE_DIR, T, 'build.py'), path.join(tmp, 'job.json'), outFile], 9 * 60e3, { FFPROBE: process.env.FFPROBE || 'ffprobe', ...extraEnv });
   onProgress(90);
   if (T === 'custom' && spec.previewOnly) { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {} return outFile.replace(/\.mp4$/, '.png'); }   // custom preview: one still, no video yet
-  // 27 Dec: voice-over only when the user asked for it (spec.voiceover); the anchor's narration is one recording made
-  // by Framo (Gemini TTS), placed line by line on the scene timing, music ducked under it.
-  if (spec.voiceover && spec.voiceover.url) {
-    const vf = await dl(spec.voiceover.url, 'voice.wav');
-    if (!vf) throw new Error('voice-over audio could not be downloaded');
+  // 27 Dec: voice-over only when the user asked for it (spec.voiceover); 28 Dec: spoken here (edge-tts -> Piper ->
+  // Framo's backup recording), placed line by line on the scene timing, music ducked under it.
+  const vf = spec.voiceover && (spec.voiceover.url || spec.voiceover.lines) ? await voiceFile(spec, tmp, extra) : null;
+  if (vf) {
     fs.writeFileSync(path.join(tmp, 'slots.json'), JSON.stringify(spec.voiceover.slots || []));
     const vo = outFile.replace(/\.mp4$/, '_vo.mp4');
     await runCmd('python3', [path.join(TEMPLATE_DIR, 'lib', 'voiceover.py'), outFile, vf, path.join(tmp, 'slots.json'), vo], 3 * 60e3, { FFPROBE: process.env.FFPROBE || 'ffprobe' });
@@ -416,9 +440,9 @@ export async function renderFile(spec, outFile, onProgress = () => {}, extra = {
   args.push('-filter_complex', `[0:v]` + priceCardFilter(spec.priceCard, W, H).replace(/^,/, '') + (spec.priceCard && spec.priceCard.price ? ',' : '') + `subtitles='${esc(ass)}'` + (FONTS ? `:fontsdir='${esc(FONTS)}'` : '') + `[vo];${af}`, '-map', '[vo]', '-map', '[a]', '-t', sum.toFixed(2),
     '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outFile);
   await run(args, Math.max(300e3, sum * 4e3));
-  if (spec.voiceover && spec.voiceover.url) {   // 27 Dec: voice-over added later to an older free-form video (revision)
-    const vf = path.join(tmp, 'vo.wav');
-    if (!(await fetchInput(spec.voiceover.url, vf, extra))) throw new Error('voice-over audio could not be downloaded');
+  const vfr = spec.voiceover && (spec.voiceover.url || spec.voiceover.lines) ? await voiceFile(spec, tmp, extra) : null;   // 27 Dec: voice-over added later to an older free-form video (revision)
+  if (vfr) {
+    const vf = vfr;
     fs.writeFileSync(path.join(tmp, 'slots.json'), JSON.stringify(spec.voiceover.slots || []));
     const vo = outFile.replace(/\.mp4$/, '_vo.mp4');
     await runCmd('python3', [path.join(TEMPLATE_DIR, 'lib', 'voiceover.py'), outFile, vf, path.join(tmp, 'slots.json'), vo], 3 * 60e3, { FFPROBE: process.env.FFPROBE || 'ffprobe' });
