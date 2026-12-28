@@ -25,5 +25,5 @@ for k in range(1,N):
     T,dd=P[k-1]
     f.append('[%s][s%d]xfade=transition=fade:duration=%.2f:offset=%.3f[x%d]'%(prev,k,dd,T,k));prev='x%d'%k
 f.append('[%s]trim=duration=%g[v]'%(prev,DUR))
-args+=['-filter_complex',';'.join(f),'-map','[v]','-map','%d:a'%N,'-c:v','libx264','-preset','medium','-crf','20','-pix_fmt','yuv420p','-c:a','aac','-b:a','160k','-t','%g'%DUR,'-movflags','+faststart','-threads','2',out]
+args+=['-filter_complex',';'.join(f),'-map','[v]','-map','%d:a'%N,'-c:v','libx264','-preset','medium','-crf','16','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-t','%g'%DUR,'-movflags','+faststart','-threads','2',out]
 r=subprocess.run(args,capture_output=True,text=True);print(r.stderr[-1500:]);r.check_returncode();shutil.rmtree(td);print('done',out)
