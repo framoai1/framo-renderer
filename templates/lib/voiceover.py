@@ -50,7 +50,12 @@ else:
     room = max(1.0, min(last, VD - 0.3) - first); tempo = min(1.25, max(1.0, ND / room)); d = int(first * 1000)
     fc.append(f"[1:a]atempo={tempo:.3f},adelay={d}|{d},aformat=sample_rates=48000:channel_layouts=stereo[vo]")
     mode = f'one piece (found {len(pieces)} pieces for {len(slots)} lines)'
-fc.append("[vo]highpass=f=80,volume=1.7,asplit=2[vk][vm]")
+# 28 Dec voicefix (owner: news-anchor voice, clear and firm): light compression evens the anchor's level, a limiter
+# keeps peaks clean; the music is still ducked under the voice below (sidechain).
+VCHAIN = "highpass=f=80,lowpass=f=12000,acompressor=threshold=0.125:ratio=3:attack=6:release=160:makeup=1.4,volume=1.3,alimiter=limit=0.92"
+# 28 Dec mfvo: the voice is padded with silence for the whole video length (a FINITE pad_dur, not whole_dur), so the
+# sidechain never ends early: before, the music stopped dead the moment the last voice line ended.
+fc.append(f"[vo]{VCHAIN},apad=pad_dur={VD + 1:.2f},asplit=2[vk][vm]")
 fc.append("[0:a]aformat=sample_rates=48000:channel_layouts=stereo[bed]")
 fc.append("[bed][vk]sidechaincompress=threshold=0.015:ratio=12:attack=20:release=450:makeup=1[duck]")
 # fix 28 Dec: on the runners' ffmpeg 6.1 the old "apad=whole_dur,atrim" tail never ended (python3 timeout after 3 min,
@@ -63,8 +68,8 @@ try:
     mix(fc, 'ducked')
 except Exception as e:
     sys.stderr.write('voiceover ducked mix failed: ' + str(e)[:150] + '\n')
-    simple = [x for x in fc if not x.startswith('[vo]highpass') and not x.startswith('[0:a]') and not x.startswith('[bed]') and not x.startswith('[duck]')]
-    simple.append("[vo]highpass=f=80,volume=1.7[vk]")
+    simple = [x for x in fc if not x.startswith('[vo]' + VCHAIN[:8]) and not x.startswith('[0:a]') and not x.startswith('[bed]') and not x.startswith('[duck]')]
+    simple.append(f"[vo]{VCHAIN}[vk]")
     simple.append("[0:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=0.35[bed]")
     simple.append("[bed][vk]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95,apad[a]")
     mix(simple, 'simple')
