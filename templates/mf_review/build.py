@@ -27,7 +27,10 @@ def _md5(f):
     with open(f, 'rb') as h: return hashlib.md5(h.read()).hexdigest()
 # 28 Dec mfzoom: the same picture under two links (front + back) counts as ONE picture (card 1 showed it twice)
 same = bool(fr and bk and (os.path.realpath(fr) == os.path.realpath(bk) or _md5(fr) == _md5(bk) or phonefit.same_picture(fr, bk)))   # mfzoom2: also the same photo at another size/link
+one_pic = not (fr and bk)
 fr = fr or bk; bk = bk or fr
+if one_pic: same = True   # mfzoom3: only ONE picture given -> card 1 shows it once (was the same photo twice)
+print('::notice title=PHONEFIT::one picture given=%s same=%s' % (one_pic, same), flush=True)
 if not fr: raise SystemExit('no phone image')
 # 28 Dec mfzoom (owner): the phone fills the white box top to bottom with a small even margin. White box in base.png =
 # x 60..1019, y 216..945; phone area = BOX_X..BOX_X+BOX_W, BOX_Y..BOX_Y+BOX_H (PAD inside the box on every side).
