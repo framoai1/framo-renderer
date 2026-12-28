@@ -21,13 +21,24 @@ jobs:
       # The design fonts (Noto Nastaliq kit copy, Merriweather Black, Poppins, DM Sans, Montserrat, Anton) are in templates/fonts
       # and are also installed system-wide so Chrome and libass find them by name.
       - run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core > /dev/null
+          # 28 Dec runretry: the Ubuntu mirror once hung this step for 6 min (run #48). Each apt try now has its own
+          # time limit and is retried; if apt still fails, a static ffmpeg build (with libass) is used instead.
+          ok=0
+          for i in 1 2 3; do
+            if timeout 120 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update -qq && timeout 180 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install -y -qq ffmpeg fonts-noto-core > /dev/null; then ok=1; break; fi
+            echo "apt try $i failed"; sleep 5
+          done
+          if [ "$ok" != 1 ] && ! command -v ffmpeg > /dev/null; then
+            mkdir -p ~/.local/bin /tmp/ffs
+            curl -fsSL --retry 3 --retry-delay 3 -m 180 -o /tmp/ff.tar.xz https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz && tar -xJf /tmp/ff.tar.xz -C /tmp/ffs --strip-components=1 && cp /tmp/ffs/ffmpeg /tmp/ffs/ffprobe ~/.local/bin/ && echo "static ffmpeg used"
+            export PATH="$HOME/.local/bin:$PATH"
+          fi
           (cp /usr/share/fonts/truetype/noto/NotoNastaliqUrdu-*.ttf fonts/ 2>/dev/null || true)
           mkdir -p ~/.local/share/fonts && (cp templates/fonts/*.ttf ~/.local/share/fonts/ 2>/dev/null || true); (cp fonts/*.ttf fonts/*.otf ~/.local/share/fonts/ 2>/dev/null || true); (fc-cache -f > /dev/null || true)
           (pipx install yt-dlp > /dev/null 2>&1 || python3 -m pip install -q --user --break-system-packages yt-dlp) || true
           echo "$HOME/.local/bin" >> $GITHUB_PATH
           (ffmpeg -hide_banner -filters | grep -q " ass " && echo "ffmpeg libass ok") || echo "WARN: libass check failed"; which google-chrome || which chromium || true
-        timeout-minutes: 6
+        timeout-minutes: 16
       # 28 Dec 2026: voice-over speech made here. edge-tts (always the latest, at least 7.3.1) is the main voice
       # (ur-PK-AsadNeural); Piper with the offline Urdu voice ur_PK-fasih-medium is the automatic fallback.
       # A failed install never stops the render (the video then goes out without voice and Framo tells the owner).
