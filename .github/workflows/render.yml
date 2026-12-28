@@ -45,13 +45,16 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/piper
-          key: piper-ur_PK-fasih-medium-v1
+          key: piper-ur_PK-fasih-medium-en_US-ryan-medium-v2
       - run: |
           python3 -m pip install -q --user --break-system-packages -U "edge-tts>=7.3.1" "piper-tts>=1.3" || python3 -m pip install -q --user -U "edge-tts>=7.3.1" "piper-tts>=1.3" || true
           mkdir -p ~/piper
-          B=https://huggingface.co/rhasspy/piper-voices/resolve/main/ur/ur_PK/fasih/medium
-          for f in ur_PK-fasih-medium.onnx ur_PK-fasih-medium.onnx.json; do
-            [ -s ~/piper/$f ] || curl -fsSL --retry 3 --retry-delay 3 -m 240 -o ~/piper/$f "$B/$f?download=true" || rm -f ~/piper/$f
+          # 28 Dec mfvo: English Piper voice too (English videos had no fallback, so one failed Edge line meant no voice)
+          H=https://huggingface.co/rhasspy/piper-voices/resolve/main
+          for m in ur/ur_PK/fasih/medium/ur_PK-fasih-medium en/en_US/ryan/medium/en_US-ryan-medium; do
+            for f in $(basename $m).onnx $(basename $m).onnx.json; do
+              [ -s ~/piper/$f ] || curl -fsSL --retry 3 --retry-delay 3 -m 240 -o ~/piper/$f "$H/$(dirname $m)/$f?download=true" || rm -f ~/piper/$f
+            done
           done
           python3 -c "import edge_tts; print('edge-tts', getattr(edge_tts, '__version__', '?'))" || echo "WARN: edge-tts not installed"
           python3 -c "import piper; print('piper ok')" || echo "WARN: piper not installed"

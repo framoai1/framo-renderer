@@ -1,0 +1,87 @@
+name: test-render
+# 28 Dec 2026: a TEST render that touches nothing in Framo: it reads one job's spec (RENDERER_KEY), applies the
+# overrides, renders, and keeps the result as a run artifact. No callback, no upload, no WhatsApp message.
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Framo render job id whose spec is used
+        required: true
+      mode:
+        description: tts (voice only) or render (full video)
+        required: true
+        default: tts
+      override:
+        description: base64 JSON merged into the spec (optional)
+        required: false
+        default: ''
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      # 26 Dec: Node 22 (global WebSocket for the Chrome sheet screenshot of the MV/WL/FL/MB kit)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # ffmpeg (libass) for every template, Noto fonts, yt-dlp for the NF news clip search.
+      # The design fonts (Noto Nastaliq kit copy, Merriweather Black, Poppins, DM Sans, Montserrat, Anton) are in templates/fonts
+      # and are also installed system-wide so Chrome and libass find them by name.
+      - run: |
+          # 28 Dec runretry: the Ubuntu mirror once hung this step for 6 min (run #48). Each apt try now has its own
+          # time limit and is retried; if apt still fails, a static ffmpeg build (with libass) is used instead.
+          ok=0
+          for i in 1 2 3; do
+            if timeout 120 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update -qq && timeout 180 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install -y -qq ffmpeg fonts-noto-core > /dev/null; then ok=1; break; fi
+            echo "apt try $i failed"; sleep 5
+          done
+          if [ "$ok" != 1 ] && ! command -v ffmpeg > /dev/null; then
+            mkdir -p ~/.local/bin /tmp/ffs
+            curl -fsSL --retry 3 --retry-delay 3 -m 180 -o /tmp/ff.tar.xz https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz && tar -xJf /tmp/ff.tar.xz -C /tmp/ffs --strip-components=1 && cp /tmp/ffs/ffmpeg /tmp/ffs/ffprobe ~/.local/bin/ && echo "static ffmpeg used"
+            export PATH="$HOME/.local/bin:$PATH"
+          fi
+          (cp /usr/share/fonts/truetype/noto/NotoNastaliqUrdu-*.ttf fonts/ 2>/dev/null || true)
+          mkdir -p ~/.local/share/fonts && (cp templates/fonts/*.ttf ~/.local/share/fonts/ 2>/dev/null || true); (cp fonts/*.ttf fonts/*.otf ~/.local/share/fonts/ 2>/dev/null || true); (fc-cache -f > /dev/null || true)
+          (pipx install yt-dlp > /dev/null 2>&1 || python3 -m pip install -q --user --break-system-packages yt-dlp) || true
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+          (ffmpeg -hide_banner -filters | grep -q " ass " && echo "ffmpeg libass ok") || echo "WARN: libass check failed"; which google-chrome || which chromium || true
+        timeout-minutes: 16
+      # 28 Dec 2026: voice-over speech made here. edge-tts (always the latest, at least 7.3.1) is the main voice
+      # (ur-PK-AsadNeural); Piper with the offline Urdu voice ur_PK-fasih-medium is the automatic fallback.
+      # A failed install never stops the render (the video then goes out without voice and Framo tells the owner).
+      - uses: actions/cache@v4
+        with:
+          path: ~/piper
+          key: piper-ur_PK-fasih-medium-en_US-ryan-medium-v2
+      - run: |
+          python3 -m pip install -q --user --break-system-packages -U "edge-tts>=7.3.1" "piper-tts>=1.3" || python3 -m pip install -q --user -U "edge-tts>=7.3.1" "piper-tts>=1.3" || true
+          mkdir -p ~/piper
+          # 28 Dec mfvo: English Piper voice too (English videos had no fallback, so one failed Edge line meant no voice)
+          H=https://huggingface.co/rhasspy/piper-voices/resolve/main
+          for m in ur/ur_PK/fasih/medium/ur_PK-fasih-medium en/en_US/ryan/medium/en_US-ryan-medium; do
+            for f in $(basename $m).onnx $(basename $m).onnx.json; do
+              [ -s ~/piper/$f ] || curl -fsSL --retry 3 --retry-delay 3 -m 240 -o ~/piper/$f "$H/$(dirname $m)/$f?download=true" || rm -f ~/piper/$f
+            done
+          done
+          python3 -c "import edge_tts; print('edge-tts', getattr(edge_tts, '__version__', '?'))" || echo "WARN: edge-tts not installed"
+          python3 -c "import piper; print('piper ok')" || echo "WARN: piper not installed"
+          ls -la ~/piper || true
+        timeout-minutes: 6
+        continue-on-error: true
+      - run: timeout 1200 node test-once.mjs
+        timeout-minutes: 21
+        env:
+          TEST_JOB: ${{ inputs.job }}
+          TEST_MODE: ${{ inputs.mode }}
+          TEST_OVERRIDE: ${{ inputs.override }}
+          RENDERER_KEY: ${{ secrets.RENDERER_KEY }}
+          RENDERER_FONTS_DIR: fonts
+          RENDERER_SOUNDS_JSON: sounds.json
+          PIPER_DIR: ~/piper
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-output
+          path: out/
+          retention-days: 3
