@@ -11,13 +11,13 @@ FF = os.environ.get('FFMPEG', 'ffmpeg'); FP = os.environ.get('FFPROBE', 'ffprobe
 src, voice, slots_f, out = sys.argv[1:5]
 slots = [s for s in json.load(open(slots_f)) if isinstance(s, dict)]
 def dur(f):
-    try: return float(subprocess.run([FP, '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f], capture_output=True, text=True).stdout.strip() or 0)
+    try: return float(subprocess.run([FP, '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=40).stdout.strip() or 0)
     except Exception: return 0.0
 VD, ND = dur(src), dur(voice)
 if ND < 0.5: raise SystemExit('voice-over audio is empty')
 
 def speech_pieces(f, total):
-    err = subprocess.run([FF, '-hide_banner', '-nostats', '-i', f, '-af', 'silencedetect=n=-34dB:d=0.42', '-f', 'null', '-'], capture_output=True, text=True).stderr
+    err = subprocess.run([FF, '-hide_banner', '-nostats', '-i', f, '-af', 'silencedetect=n=-34dB:d=0.42', '-f', 'null', '-'], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60).stderr
     st = [float(x) for x in re.findall(r'silence_start: ([\d.]+)', err)]; en = [float(x) for x in re.findall(r'silence_end: ([\d.]+)', err)]
     pieces = []; cur = 0.0
     for i, s in enumerate(st):
@@ -43,6 +43,18 @@ else:
 fc.append("[vo]highpass=f=80,volume=1.7,asplit=2[vk][vm]")
 fc.append("[0:a]aformat=sample_rates=48000:channel_layouts=stereo[bed]")
 fc.append("[bed][vk]sidechaincompress=threshold=0.015:ratio=12:attack=20:release=450:makeup=1[duck]")
-fc.append(f"[duck][vm]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95,apad=whole_dur={VD:.2f},atrim=0:{VD:.2f}[a]")
-subprocess.run([FF, '-v', 'error', '-y', '-i', src, '-i', voice, '-filter_complex', ';'.join(fc), '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', out], check=True)
-print('VOICEOVER_OK', mode)
+# fix 28 Dec: on the runners' ffmpeg 6.1 the old "apad=whole_dur,atrim" tail never ended (python3 timeout after 3 min,
+# runs #41-43). Now: plain apad + output -t, -nostdin, a 75 s cap, and a simple mix (no ducking) if the first try fails.
+fc.append("[duck][vm]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95,apad[a]")
+def mix(graph, tag):
+    subprocess.run([FF, '-nostdin', '-v', 'error', '-y', '-i', src, '-i', voice, '-filter_complex', ';'.join(graph), '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-t', f'{VD:.2f}', '-movflags', '+faststart', out], check=True, stdin=subprocess.DEVNULL, timeout=75)
+    print('VOICEOVER_OK', mode, tag)
+try:
+    mix(fc, 'ducked')
+except Exception as e:
+    sys.stderr.write('voiceover ducked mix failed: ' + str(e)[:150] + '\n')
+    simple = [x for x in fc if not x.startswith('[vo]highpass') and not x.startswith('[0:a]') and not x.startswith('[bed]') and not x.startswith('[duck]')]
+    simple.append("[vo]highpass=f=80,volume=1.7[vk]")
+    simple.append("[0:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=0.35[bed]")
+    simple.append("[bed][vk]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95,apad[a]")
+    mix(simple, 'simple')

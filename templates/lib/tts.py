@@ -33,15 +33,22 @@ def to_wav(src, dst):
     subprocess.run([FF, '-v', 'error', '-y', '-i', src, '-ac', '1', '-ar', str(RATE), '-c:a', 'pcm_s16le', dst], check=True, timeout=120)
 
 
-def edge_line(text, voice, rate, out_wav, tmp):
+EDGE_BUDGET = float(os.environ.get('TTS_EDGE_BUDGET', '70') or 70)   # seconds for ALL edge-tts lines (fix 28 Dec: was unbounded -> python3 timeout)
+EDGE_LINE_TIMEOUT = 15
+
+
+def edge_line(text, voice, rate, out_wav, tmp, pitch='+0Hz', until=None):
     import edge_tts  # pip install -U "edge-tts>=7.3.1"
     last = ''
     for k in range(TRIES):
+        left = (until - time.time()) if until else EDGE_LINE_TIMEOUT
+        if left < 3:
+            return False, (last or 'edge budget used') + ' (budget)'
         mp3 = os.path.join(tmp, f'edge_{abs(hash(text)) % 10**8}_{k}.mp3')
         try:
             async def go():
-                await edge_tts.Communicate(text, voice, rate=rate).save(mp3)
-            asyncio.run(asyncio.wait_for(go(), timeout=25))
+                await edge_tts.Communicate(text, voice, rate=rate, pitch=pitch).save(mp3)
+            asyncio.run(asyncio.wait_for(go(), timeout=min(EDGE_LINE_TIMEOUT, left)))
             if audio_ok(mp3, text):
                 to_wav(mp3, out_wav)
                 if audio_ok(out_wav, text):
@@ -50,7 +57,7 @@ def edge_line(text, voice, rate, out_wav, tmp):
         except Exception as e:  # network, 403 token, no audio received ...
             last = (type(e).__name__ + ': ' + str(e))[:120]
         if k < TRIES - 1:
-            time.sleep(min(20, 1.5 * (2 ** k)))   # 1.5, 3, 6, 12 s
+            time.sleep(min(4, 1.0 * (2 ** k)))   # 1, 2, 4 s (short: the whole voice step has a hard budget)
     return False, last
 
 
@@ -95,13 +102,17 @@ def main():
     lang = cfg.get('lang') or 'ur'
     voice = cfg.get('voiceName') or ('ur-PK-AsadNeural' if lang == 'ur' else 'en-US-GuyNeural')
     rate = cfg.get('rate') or '+0%'
+    pitch = cfg.get('pitch') or '+0Hz'
+    if not str(pitch).endswith('Hz'):
+        pitch = '+0Hz'
+    until = time.time() + EDGE_BUDGET
     tmp = tempfile.mkdtemp(prefix='tts_')
     why = []
     # 1) edge-tts, every line (one voice for the whole video)
     parts = []
     try:
         for i, t in enumerate(lines):
-            p = os.path.join(tmp, f'l{i}.wav'); ok, err = edge_line(t, voice, rate, p, tmp)
+            p = os.path.join(tmp, f'l{i}.wav'); ok, err = edge_line(t, voice, rate, p, tmp, pitch, until)
             if not ok:
                 raise RuntimeError(f'line {i + 1}: {err}')
             parts.append(p)
