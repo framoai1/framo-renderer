@@ -34,12 +34,24 @@ def to_wav(src, dst):
 
 
 EDGE_BUDGET = float(os.environ.get('TTS_EDGE_BUDGET', '70') or 70)   # seconds for ALL edge-tts lines (fix 28 Dec: was unbounded -> python3 timeout)
-EDGE_LINE_TIMEOUT = 15
+EDGE_LINE_TIMEOUT = 20   # 28 Dec edgeur: long Urdu lines stream slower than English ones
+import re as _re
+_CTRL = _re.compile('[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\u0000-\u0008\u000b\u000c\u000e-\u001f]')
+
+
+def edge_text(t):
+    """28 Dec edgeur: bidi/zero-width marks (the Urdu number fix adds them) and control characters make the speech
+    service return no audio; speak plain text only"""
+    t = _CTRL.sub('', str(t or ''))
+    t = t.replace('&', ' and ' if not _re.search('[\u0600-\u06ff]', t) else ' اور ').replace('<', ' ').replace('>', ' ')
+    t = _re.sub('[\u2022|*_#~`]+', ' ', t)
+    return _re.sub('\\s+', ' ', t).strip()
 
 
 def edge_line(text, voice, rate, out_wav, tmp, pitch='+0Hz', until=None):
     import edge_tts  # pip install -U "edge-tts>=7.3.1"
     last = ''
+    text = edge_text(text) or text
     for k in range(TRIES):
         left = (until - time.time()) if until else EDGE_LINE_TIMEOUT
         if left < 3:
@@ -56,6 +68,7 @@ def edge_line(text, voice, rate, out_wav, tmp, pitch='+0Hz', until=None):
             last = 'empty audio'
         except Exception as e:  # network, 403 token, no audio received ...
             last = (type(e).__name__ + ': ' + str(e))[:120]
+        print(f'edge try {k + 1} {voice}: {last}', flush=True)   # visible in the Actions log
         if k < TRIES - 1:
             time.sleep(min(4, 1.0 * (2 ** k)))   # 1, 2, 4 s (short: the whole voice step has a hard budget)
     return False, last
@@ -113,7 +126,7 @@ def main():
     pitch = cfg.get('pitch') or '+0Hz'
     if not str(pitch).endswith('Hz'):
         pitch = '+0Hz'
-    until = time.time() + EDGE_BUDGET
+    until = time.time() + max(EDGE_BUDGET, 25 * len(lines))   # edgeur: 5 Urdu lines need more than 70 s with retries
     tmp = tempfile.mkdtemp(prefix='tts_')
     why = []
     # 1) edge-tts, every line (one voice for the whole video)
