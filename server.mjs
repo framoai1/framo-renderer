@@ -190,7 +190,7 @@ export async function voiceFile(spec, tmp, extra) {
   const vo = spec.voiceover || {}; const notes = [];
   if (Array.isArray(vo.lines) && vo.lines.some((l) => String(l || '').trim())) {
     const cfgF = path.join(tmp, 'tts.json'); const wav = path.join(tmp, 'voice_tts.wav');
-    fs.writeFileSync(cfgF, JSON.stringify({ lines: vo.lines, lang: vo.lang || 'ur', voiceName: vo.voiceName || '', rate: vo.rate || '', piper: vo.piper || '' }));
+    fs.writeFileSync(cfgF, JSON.stringify({ lines: vo.lines, lang: vo.lang || 'ur', voiceName: vo.voiceName || '', rate: vo.rate || '', pitch: vo.pitch || '', piper: vo.piper || '' }));
     try {
       const out = await runCmd('python3', [path.join(TEMPLATE_DIR, 'lib', 'tts.py'), cfgF, wav], 4 * 60e3, { FFPROBE: process.env.FFPROBE || 'ffprobe' });
       const m = String(out).match(/TTS_OK engine=(\S+) voice=(\S+)/);
@@ -209,7 +209,7 @@ export async function voiceFile(spec, tmp, extra) {
 }
 const TEMPLATES = ['nf_reel', 'mf_review', 'mf_compare', 'brand_image', 'custom'];   // 27 Dec: custom = any design the user describes
 const runCmd = (cmd, args, ms, env = {}) => new Promise((resolve, reject) => {
-  const p = spawn(cmd, args, { env: { ...process.env, FFMPEG, ...env } }); let out = '', err = '';
+  const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, FFMPEG, ...env } }); let out = '', err = '';
   const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch (_) {} reject(new Error(cmd + ' timeout')); }, ms);
   p.stdout.on('data', (b) => { out += b; }); p.stderr.on('data', (b) => { err += b; }); p.on('error', (x) => { clearTimeout(t); reject(x); });
   p.on('close', (c) => { clearTimeout(t); console.log(String(out).slice(-400)); c === 0 ? resolve(out) : reject(new Error((String(err).trim().split('\n').filter((l) => !/fontconfig/i.test(l)).slice(-3).join(' | ') || cmd + ' exit ' + c).slice(-300))); });
