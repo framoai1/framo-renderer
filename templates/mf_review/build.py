@@ -22,7 +22,11 @@ T = json.load(open(W + '/timing.json')); st = T['starts']; du = T['durs']; im = 
 sys.path.insert(0, os.path.abspath(HERE + '/../lib')); import phonefit   # 28 Dec mfzoom
 fr = job.get('front') if job.get('front') and os.path.exists(job.get('front')) else None
 bk = job.get('back') if job.get('back') and os.path.exists(job.get('back')) else None
-same = bool(fr and bk and os.path.realpath(fr) == os.path.realpath(bk))
+import hashlib
+def _md5(f):
+    with open(f, 'rb') as h: return hashlib.md5(h.read()).hexdigest()
+# 28 Dec mfzoom: the same picture under two links (front + back) counts as ONE picture (card 1 showed it twice)
+same = bool(fr and bk and (os.path.realpath(fr) == os.path.realpath(bk) or _md5(fr) == _md5(bk)))
 fr = fr or bk; bk = bk or fr
 if not fr: raise SystemExit('no phone image')
 # 28 Dec mfzoom (owner): the phone fills the white box top to bottom with a small even margin. White box in base.png =
