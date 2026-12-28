@@ -26,16 +26,19 @@ env = dict(os.environ, MF_JOB=W + '/mf.json', MF_FONTS=FONTS)
 r = subprocess.run(['python3', A + '/gen.py'], env=env, cwd=W, capture_output=True, text=True)
 if r.returncode: raise SystemExit('gen failed: ' + r.stderr[-600:])
 T = json.load(open(W + '/timing.json')); END = T['END']; TOT = END + 4.0
-# phone pictures -> 426x490 transparent cut-outs for the two panels (72:366 and 579:366)
+# phone pictures -> transparent cut-outs filling the two white panels (28 Dec mfzoom)
+sys.path.insert(0, os.path.abspath(HERE + '/../lib')); import phonefit   # 28 Dec mfzoom: trim the photo's own margins first
+# white panels in base_fix.png: A x 54..516, B x 564..1026, both y 232..991. The phone now fills its panel top to
+# bottom (22 px even margin, 20 px at the sides); was a 426x490 slot at 72:366 / 579:366 with the photo's own margins.
+PW, PH, PAX, PBX, PY = 423, 716, 74, 584, 254
 def phone(src, dst):
     if src and os.path.exists(src):
-        alpha = subprocess.run([FP, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=pix_fmt', '-of', 'csv=p=0', src], capture_output=True, text=True).stdout.strip()
-        key = '' if any(x in alpha for x in ('rgba', 'ya', 'bgra', 'argb', 'pal8')) else 'colorkey=0xFFFFFF:0.07:0.05,'
-        ff('-i', src, '-vf', f'format=rgba,{key}scale=426:490:force_original_aspect_ratio=decrease:flags=lanczos,pad=426:490:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba', '-frames:v', '1', dst)
-    else: ff('-f', 'lavfi', '-i', 'color=c=0x00000000:s=426x490,format=rgba', '-frames:v', '1', dst)
+        f, w, h, _ = phonefit.fit(src, PW, PH, dst + '.fit.png', W, tag=os.path.basename(dst)[:3])
+        phonefit.canvas([(f, w, h)], PW, PH, dst)
+    else: ff('-f', 'lavfi', '-i', f'color=c=0x00000000:s={PW}x{PH},format=rgba', '-frames:v', '1', dst)
 phone(job.get('imageA'), W + '/phA.png'); phone(job.get('imageB'), W + '/phB.png')
 ff('-loop', '1', '-framerate', '30', '-t', str(END), '-i', A + '/base_fix.png', '-i', W + '/phA.png', '-i', W + '/phB.png', '-filter_complex',
-   f"[0][1]overlay=72:366[a];[a][2]overlay=579:366,subtitles={W}/main.ass:fontsdir={FONTS},format=yuv420p[v]", '-map', '[v]', '-r', '30', '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', W + '/main.mp4')
+   f"[0][1]overlay={PAX}:{PY}[a];[a][2]overlay={PBX}:{PY},subtitles={W}/main.ass:fontsdir={FONTS},format=yuv420p[v]", '-map', '[v]', '-r', '30', '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', W + '/main.mp4')
 # audio (render.sh): MF Sound 4 looped with a 2 s crossfade, card SFX on every slide change, bell on every highlight
 L = float(subprocess.run([FP, '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', A + '/music.m4a'], capture_output=True, text=True).stdout.strip() or 75)
 cut = min(71.0, L - 4.0)
