@@ -194,7 +194,9 @@ export async function voiceFile(spec, tmp, extra) {
     try {
       const out = await runCmd('python3', [path.join(TEMPLATE_DIR, 'lib', 'tts.py'), cfgF, wav], 4 * 60e3, { FFPROBE: process.env.FFPROBE || 'ffprobe' });
       const m = String(out).match(/TTS_OK engine=(\S+) voice=(\S+)/);
-      if (fs.existsSync(wav) && fs.statSync(wav).size > 4000) { extra.voiceNote = m ? m[1] + ' ' + m[2] : 'edge-tts'; return wav; }
+      const ew = String(out).match(/\(edge-tts: ([^\n]*)\)\s*$/m);   // 28 Dec: why edge-tts was not used (sent back to Framo + kept in the log)
+      console.log('tts:', String(out).split('\n').filter((l) => /TTS_|edge try/.test(l)).join(' | ').slice(0, 600));
+      if (fs.existsSync(wav) && fs.statSync(wav).size > 4000) { extra.voiceNote = ((m ? m[1] + ' ' + m[2] : 'edge-tts') + (ew ? ' (edge: ' + ew[1].slice(0, 100) + ')' : '')).slice(0, 160); return wav; }
       notes.push('speech file empty');
     } catch (e) { notes.push(String(e.message || e).replace(/^TTS_FAIL\s*/, '').slice(0, 200)); }
   }
