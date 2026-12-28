@@ -19,24 +19,31 @@ json.dump(mf, open(W + '/mf.json', 'w', encoding='utf-8'), ensure_ascii=False)
 r = subprocess.run(['python3', A + '/gen.py'], env=dict(os.environ, MF_JOB=W + '/mf.json', MF_FONTS=FONTS), cwd=W, capture_output=True, text=True)
 if r.returncode: raise SystemExit('gen failed (a title or line is too long for the design?): ' + r.stderr[-500:])
 T = json.load(open(W + '/timing.json')); st = T['starts']; du = T['durs']; im = T['imgs']; END = T['end']; TOT = T['total']
-def has_alpha(src):
-    p = subprocess.run([FP, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=pix_fmt', '-of', 'csv=p=0', src], capture_output=True, text=True).stdout
-    return any(x in p for x in ('rgba', 'ya', 'bgra', 'argb', 'pal8'))
-def cut(src, w, h, dst):
-    key = '' if has_alpha(src) else 'colorkey=0xFFFFFF:0.07:0.05,'
-    ff('-i', src, '-vf', f'format=rgba,{key}scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba', '-frames:v', '1', dst)
+sys.path.insert(0, os.path.abspath(HERE + '/../lib')); import phonefit   # 28 Dec mfzoom
 fr = job.get('front') if job.get('front') and os.path.exists(job.get('front')) else None
 bk = job.get('back') if job.get('back') and os.path.exists(job.get('back')) else None
+same = bool(fr and bk and os.path.realpath(fr) == os.path.realpath(bk))
 fr = fr or bk; bk = bk or fr
 if not fr: raise SystemExit('no phone image')
-cut(fr, 332, 668, W + '/front.png'); cut(bk, 332, 668, W + '/back.png')
-# both.png = back at x -8 + front at x 334 (same placement as the kit's both.png, PSNR 43 dB)
-ff('-f', 'lavfi', '-i', 'color=c=0x00000000:s=655x668,format=rgba', '-i', W + '/back.png', '-i', W + '/front.png', '-filter_complex', '[0][1]overlay=-8:0[a];[a][2]overlay=334:0,format=rgba', '-frames:v', '1', W + '/both.png')
+# 28 Dec mfzoom (owner): the phone fills the white box top to bottom with a small even margin. White box in base.png =
+# x 60..1019, y 216..945; phone area = BOX_X..BOX_X+BOX_W, BOX_Y..BOX_Y+BOX_H (PAD inside the box on every side).
+# Each picture is trimmed to the phone's own outline first (its white margins were what left the empty space).
+PAD = 24; BOX_X, BOX_Y, BOX_W, BOX_H = 60 + PAD + 16, 216 + PAD, 960 - 2 * (PAD + 16), 730 - 2 * PAD
+f1, fw, fh, _ = phonefit.fit(fr, BOX_W, BOX_H, W + '/front_fit.png', W, tag='front')
+b1, bw, bh, _ = (f1, fw, fh, 0) if same else phonefit.fit(bk, BOX_W, BOX_H, W + '/back_fit.png', W, tag='back')
+phonefit.canvas([(f1, fw, fh)], BOX_W, BOX_H, W + '/front.png'); phonefit.canvas([(b1, bw, bh)], BOX_W, BOX_H, W + '/back.png')
+if same:   # one picture (often already front + back in one photo): the 'both' card shows it once, large
+    phonefit.canvas([(f1, fw, fh)], BOX_W, BOX_H, W + '/both.png')
+else:      # back + front side by side, each as tall as the box allows inside half the width
+    hw = (BOX_W - 16) // 2
+    b2, bw2, bh2, _ = phonefit.fit(bk, hw, BOX_H, W + '/back_half.png', W, tag='backh')
+    f2, fw2, fh2, _ = phonefit.fit(fr, hw, BOX_H, W + '/front_half.png', W, tag='fronth')
+    phonefit.canvas([(b2, bw2, bh2), (f2, fw2, fh2)], BOX_W, BOX_H, W + '/both.png')
 def en(name):
     iv = ['between(t,%.3f,%.3f)' % (st[i], st[i] + du[i] - 0.001) for i in range(len(st)) if im[i] == name]
     return '+'.join(iv) if iv else '0'
 fc = ("[1:v]format=rgba[b1];[2:v]format=rgba[b2];[3:v]format=rgba[b3];"
-      "[0:v][b1]overlay=213:248:enable='%s'[v1];[v1][b2]overlay=374:248:enable='%s'[v2];[v2][b3]overlay=374:248:enable='%s',format=yuv420p,setsar=1[main];" % (en('both'), en('back'), en('front')) +
+      "[0:v][b1]overlay=%d:%d:enable='%s'[v1];[v1][b2]overlay=%d:%d:enable='%s'[v2];[v2][b3]overlay=%d:%d:enable='%s',format=yuv420p,setsar=1[main];" % (BOX_X, BOX_Y, en('both'), BOX_X, BOX_Y, en('back'), BOX_X, BOX_Y, en('front')) +
       "[5:v]split=2[p0][p1];[p0]crop=262:94:779:69[pc];[p1]crop=537:62:39:1449[dc];"
       "[4:v]setpts=PTS-STARTPTS,fps=30[o0];[o0][pc]overlay=779:69[o1];[o1][dc]overlay=39:1449,format=yuv420p,setsar=1[out2];"
       f"[main][out2]concat=n=2:v=1:a=0,subtitles={W}/main.ass:fontsdir={FONTS}[v]")
