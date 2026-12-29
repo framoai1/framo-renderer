@@ -63,9 +63,12 @@ def card(c,src=None):
     '<div class=ctr data-g=1 data-h=3 style="top:830px"><div style="font:800 30px Montserrat;letter-spacing:8px;color:%s;margin-bottom:18px">QUICK QUESTION</div>'%CY+
     ''.join('<div class=fit data-w=1040 style="font:900 78px/1.12 Montserrat">%s</div>'%x for x in c['q'])+'</div>'
     # stage 2: answer
-    '<div data-g=2 data-h=3 style="top:1062px;left:70px;width:1140px;display:flex;align-items:center;justify-content:center;gap:40px">'
-    '<div style="width:236px;height:236px;border-radius:50%%;background:linear-gradient(135deg,%s,#0891b2);display:flex;align-items:center;justify-content:center;font:900 200px/1 Montserrat;color:%s;box-shadow:0 0 0 10px rgba(34,211,238,.22),0 20px 50px rgba(0,0,0,.45)">%s</div>'%(CY,NAVY,c['ans'])+
-    '<div class=fit data-w=820 style="font:900 132px Montserrat;color:%s;transform:rotate(-3deg)">%s</div></div>'%(OR,c['answ'])+
+    # 29 Dec photofix (owner: FL #43 showed a big EMPTY blue circle that also overlapped the question): the round slot is
+    # drawn only when it holds something (a number / short word in c['ans']); otherwise it is left out and the answer gets
+    # the full width, the same rule MV / WL / MB already use. min-height keeps the answer row clear of the question.
+    '<div data-g=2 data-h=3 style="top:1062px;left:70px;width:1140px;min-height:236px;display:flex;align-items:center;justify-content:center;gap:40px">'+
+    ('' if str(c.get('ans','')).strip() in ('','LOGO','NONE') else '<div style="width:236px;height:236px;flex:none;border-radius:50%%;background:linear-gradient(135deg,%s,#0891b2);display:flex;align-items:center;justify-content:center;font:900 200px/1 Montserrat;color:%s;box-shadow:0 0 0 10px rgba(34,211,238,.22),0 20px 50px rgba(0,0,0,.45)">%s</div>'%(CY,NAVY,c['ans']))+
+    '<div class=fit data-w=%d style="font:900 132px Montserrat;color:%s;transform:rotate(-3deg)">%s</div></div>'%((1040 if str(c.get('ans','')).strip() in ('','LOGO','NONE') else 820),OR,c['answ'])+
     '<div class=ctr data-g=2 data-h=3 style="top:1318px"><div style="font:800 44px Montserrat;color:%s">%s</div></div>'%(ICE,c['ans2'])+
     # stage 3..6: explanation
     '<div class=ctr data-g=3 data-h=7 style="top:806px"><div class=fit data-w=1040 style="font:900 66px Montserrat">%s</div></div>'%c['head']+
