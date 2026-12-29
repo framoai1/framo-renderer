@@ -231,6 +231,62 @@ async function ytdlp(q, file, maxSec = 600) {   // a real news video by search (
     p.on('close', () => { clearTimeout(t); res(fs.existsSync(file)); }); p.on('error', () => { clearTimeout(t); res(false); });
   });
 }
+// bufnames 29 Dec (owner: "real related news video from ANY platform, muted, logos cropped, inside the red border").
+// Why it failed: one bare 'ytsearch3:' with web_safari/mweb/tv clients from a GitHub runner IP -> YouTube's "Sign in to
+// confirm you're not a bot" page; then Wikimedia Commons (almost no news footage) -> pictures. Now: (1) the Worker's
+// ranked candidates (YouTube videos of Pakistani news channels found by search on the Worker, Dailymotion, the source
+// sites' og:video mp4/HLS), each tried with several yt-dlp player clients (android, ios, tv, tv_embedded, mweb, web_safari)
+// and retries, only a 10-30 s section is downloaded; (2) YouTube search with channel-scoped queries, same clients;
+// (3) Commons; (4) stock clips; pictures last. Every failure is logged (CLIP_TRIED) and sent back as clipLog.
+const YT_CLIENTS = ['android,ios,tv', 'tv_embedded,mweb', 'web_safari,web_creator', ''];
+function ytdlpOnce(url, file, { client = '', sect = '', ms = 120e3 } = {}) {
+  return new Promise((res) => {
+    const args = ['-f', 'bv*[height<=720][ext=mp4]/bv*[height<=720]/b[height<=720]/b', '--no-playlist', '--max-filesize', '150M', '--retries', '3', '--fragment-retries', '3', '--extractor-retries', '2', '--socket-timeout', '20', '--force-ipv4', '--no-warnings', '--no-part'];
+    if (client) args.push('--extractor-args', 'youtube:player_client=' + client);
+    if (sect) args.push('--download-sections', sect);
+    args.push('-o', file, '--', url);
+    let err = ''; const p = spawn('yt-dlp', args); p.stderr.on('data', (b) => { err += b; });
+    const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch (_) {} res({ ok: false, err: 'timeout' }); }, ms);
+    p.on('close', () => { clearTimeout(t); const ok = fs.existsSync(file) && fs.statSync(file).size > 20000; res({ ok, err: ok ? '' : (err.match(/ERROR:[^\n]*/) || [err.trim().split('\n').pop() || 'no file'])[0].slice(0, 140) }); });
+    p.on('error', (x) => { clearTimeout(t); res({ ok: false, err: 'yt-dlp missing: ' + x.message }); });
+  });
+}
+const clipWindow = (dur) => { const d = Number(dur) || 0; if (!d) return { s: 8, e: 36 }; const s = Math.min(Math.max(3, Math.round(d * 0.15)), Math.max(0, d - 22)); return { s, e: Math.min(d, s + 28) }; };
+// muted, a 10-30 s piece, edges cropped (channel logos sit in the corners, tickers at the bottom)
+async function clipPrep(src, out, { start = 0, len = 28 } = {}) {
+  try { await run(['-y', '-ss', String(start), '-i', src, '-t', String(len), '-an', '-vf', 'crop=trunc(iw*0.86/2)*2:trunc(ih*0.76/2)*2:trunc(iw*0.07/2)*2:trunc(ih*0.08/2)*2,scale=-2:720,fps=30', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', out], 120e3); return fs.existsSync(out) && fs.statSync(out).size > 20000; } catch (_) { return false; }
+}
+async function clipFromUrl(c, tmp, i, tried) {
+  const url = c.url || c; const tag = (c.source || 'link') + (c.channel ? ' (' + c.channel + ')' : '');
+  const w = clipWindow(c.dur); const raw = path.join(tmp, 'cand' + i + '.mp4'); const out = path.join(tmp, 'candc' + i + '.mp4');
+  if (/\.(mp4|webm|mov)(\?|$)/i.test(url) && !/youtu|dailymotion|facebook|x\.com|twitter/.test(url)) {
+    if (await fetchTo(url, raw, 90e3, UA) && await clipPrep(raw, out, { start: Math.min(w.s, 5), len: 28 })) return out;
+    tried.push(tag + ': direct mp4 download failed'); return null;
+  }
+  if (/\.m3u8(\?|$)/i.test(url)) {
+    try { await run(['-y', '-i', url, '-t', '40', '-c', 'copy', raw], 120e3); } catch (_) {}
+    if (fs.existsSync(raw) && await clipPrep(raw, out, { start: 4, len: 28 })) return out;
+    tried.push(tag + ': HLS stream failed'); return null;
+  }
+  const yt = /youtu\.?be/.test(url); let last = '';
+  for (const client of (yt ? YT_CLIENTS : [''])) {
+    try { fs.rmSync(raw, { force: true }); } catch (_) {}
+    const r = await ytdlpOnce(url, raw, { client, sect: '*' + w.s + '-' + w.e });
+    if (r.ok && await clipPrep(raw, out, { start: 0, len: 28 })) return out;
+    last = (client ? client + ': ' : '') + (r.err || 'cut failed');
+    if (/not available|private|removed|copyright/i.test(r.err || '')) break;
+  }
+  tried.push(tag + ' ' + String(url).slice(0, 60) + ': ' + last); return null;
+}
+async function ytSearchClip(q, tmp, i, tried) {   // search on the runner (the Worker's candidates come first)
+  for (const client of YT_CLIENTS.slice(0, 3)) {
+    const raw = path.join(tmp, 'ys' + i + '.mp4'); try { fs.rmSync(raw, { force: true }); } catch (_) {}
+    const r = await ytdlpOnce('ytsearch4:' + q, raw, { client, sect: '*8-36', ms: 150e3 });
+    if (r.ok) { const out = path.join(tmp, 'ysc' + i + '.mp4'); if (await clipPrep(raw, out)) return out; }
+    if (client === YT_CLIENTS[2]) tried.push('youtube search "' + q + '": ' + (r.err || 'cut failed'));
+  }
+  return null;
+}
 // 27 Dec (render #19): phone pictures. Browser User-Agent (+ Referer for GSMArena / WhatMobile, which refuse bare bots),
 // a nationframe.site /media/ link also tried as the full Wix original, the file must really be an image (PNG/JPEG/WEBP/GIF
 // bytes), and the next link in the list is tried when one fails.
@@ -305,10 +361,13 @@ async function renderTemplate(spec, outFile, onProgress, extra) {
     // 27 Dec (render #16 showed one grey still photo): moving footage first, from every query the worker gave
     // (AI query, the English source headline, the topic words), YouTube then Wikimedia Commons; then free stock clips
     // the worker found (Pexels videos, related scenes, never a logo); only then 2-3 photos with Ken Burns moves.
-    const qs = [...new Set([spec.clipQuery, ...(spec.clipQueries || [])].map((q) => String(q || '').trim()).filter(Boolean))].slice(0, 4);
-    for (const [i, q] of qs.entries()) { if (job.clipFiles.length) break; const f = path.join(tmp, 'yt' + i + '.mp4'); if (await ytdlp(q, f)) { job.clipFiles.push(f); job.clipSource = 'youtube: ' + q; } }
-    for (const [i, q] of qs.entries()) { if (job.clipFiles.length >= 2) break; const f = path.join(tmp, 'commons' + i + '.vid'); if (await commonsClip(shortQ(q), f)) { job.clipFiles.push(f); job.clipSource = (job.clipSource ? job.clipSource + ' + ' : '') + 'commons: ' + q; } }
+    const qs = [...new Set([spec.clipQuery, ...(spec.clipQueries || [])].map((q) => String(q || '').trim()).filter(Boolean))].slice(0, 6);
+    const tried = []; job.clipTried = tried;
+    for (const [i, c] of (spec.clipCandidates || []).slice(0, 8).entries()) { if (job.clipFiles.length) break; const f = await clipFromUrl(c, tmp, i, tried); if (f) { job.clipFiles.push(f); job.clipSource = (c.source || 'video') + (c.channel ? ' ' + c.channel : '') + ': ' + String(c.title || c.url || '').slice(0, 80); } }
+    for (const [i, q] of qs.slice(0, 4).entries()) { if (job.clipFiles.length) break; const f = await ytSearchClip(q, tmp, i, tried); if (f) { job.clipFiles.push(f); job.clipSource = 'youtube search: ' + q; } }
+    for (const [i, q] of qs.entries()) { if (job.clipFiles.length) break; const f = path.join(tmp, 'commons' + i + '.vid'); const fc = path.join(tmp, 'commonsc' + i + '.mp4'); if (await commonsClip(shortQ(q), f) && await clipPrep(f, fc, { start: 0, len: 28 })) { job.clipFiles.push(fc); job.clipSource = 'commons: ' + q; } else if (i === 0) tried.push('commons "' + shortQ(q) + '": no free news clip'); }
     if (!job.clipFiles.length) for (const [i, c] of (spec.stockClips || []).slice(0, 3).entries()) { const f = await dl(c.url || c, 'stock' + i + '.mp4'); if (f) { job.clipFiles.push(f); job.clipSource = 'stock video'; } }
+    if (tried.length) { console.log('CLIP_TRIED ' + tried.join(' | ')); extra.clipLog = tried.slice(0, 12).join(' | ').slice(0, 900); }
     job.imageFiles = [];
     if (!job.clipFiles.length) for (const [i, u] of (spec.images || []).slice(0, 6).entries()) { const f = await dl(u, 'img' + i + '.jpg'); if (f) job.imageFiles.push(f); }
     if (!job.clipFiles.length) for (const [i, q] of qs.entries()) { if (job.imageFiles.length >= 3) break; const f = path.join(tmp, 'c' + i + '.jpg'); if (await commonsImage(shortQ(q), f, 1080)) job.imageFiles.push(f); }
