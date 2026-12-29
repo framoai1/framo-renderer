@@ -1,6 +1,8 @@
 // Nation Frame article publisher (runs on GitHub Actions).
 // Adds ONE new article to the Wix headless static site without removing anything.
-// Modes: dry (build + check only, nothing sent) | live (build + check + upload full file set).
+// Modes: dry (build + check only, nothing sent) | live (build + check + upload full file set)
+// | update / update-dry (bufnames 29 Dec: correct an article that is already live, on the same post: only its body, word count and
+//   description change, plus its excerpt on the homepage and in the feed; no new post, no new cover, nothing removed).
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -10,6 +12,7 @@ const SITE = 'https://nationframe.site';
 const KEY = process.env.WIX_PUBLISH_KEY || '';
 const ACC = process.env.WIX_ACCOUNT_ID || '';
 const MODE = (process.env.MODE || 'dry').trim();
+const UPDATE = MODE === 'update' || MODE === 'update-dry';   // update-dry: build + check the correction, upload nothing
 const OUT = path.resolve(process.env.OUT_DIR || 'out');
 const WORK = path.resolve(process.env.WORK_DIR || 'work');
 const INDEXNOW_KEY = 'd4cfa496dea92084827edd45bf5cc1f6';
@@ -79,22 +82,9 @@ export function parseHome(h) {
   if (!leadStory || sides.length < 1 || cards.length < 1) fail('homepage layout not recognised');
   return { region: { la, lb, ga, gb, ta, tb }, lead: item(leadStory), sides: sides.map(item), cards, cardItems: cards.map(item), sideCount: sides.length };
 }
-// 28 Dec (artfix5e): phones (<=600 px wide) get a 400 px picture (same idea as the News page fix); bigger screens keep
-// the 680/800 px srcset the live homepage uses. Top images load eagerly; the lead has fetchpriority=high.
-export const PHONE_MQ = '(max-width: 600px)';
-export const phoneImg = (file) => mediaFitQ(file, 400, 400, 75);
-const leadHtml = (x) => `<article class="lead-story"><a href="/post/${x.slug}"><picture><source media="${PHONE_MQ}" srcset="${phoneImg(x.file)}"><img src="${mediaFit(x.file, 800, 800)}" srcset="${mediaFit(x.file, 680, 680)} 680w, ${mediaFit(x.file, 800, 800)} 800w" sizes="(max-width:860px) calc(100vw - 32px), 60vw" alt="${x.alt}" width="800" height="450" loading="eager" fetchpriority="high" decoding="async"></picture><span class="cat-label">${x.cat}</span><h2>${x.title}</h2><p>${x.excerpt}</p></a><div class="meta"><time datetime="${x.time[0]}">${x.time[1]}</time></div></article>`;
-const sideHtml = (x, i = 9) => `<a class="side-item" href="/post/${x.slug}"><img src="${mediaFitQ(x.file, 240, 240, 75)}" srcset="${mediaFitQ(x.file, 160, 160, 75)} 160w, ${mediaFitQ(x.file, 240, 240, 75)} 240w" sizes="(max-width:700px) 120px, 110px" alt="${x.alt}" loading="${i < 2 ? 'eager' : 'lazy'}" decoding="async" width="320" height="240"><div><span class="cat-label">${x.cat}</span><h3>${x.title}</h3><div class="meta"><time datetime="${x.time[0]}">${x.time[1]}</time></div></div></a>`;
-const cardHtml = (x, withP = true) => `<article class="card"><a href="/post/${x.slug}"><img src="${mediaFitQ(x.file, 480, 480, 75)}" srcset="${mediaFitQ(x.file, 320, 320, 75)} 320w, ${mediaFitQ(x.file, 480, 480, 75)} 480w" sizes="(max-width:600px) calc(100vw - 32px), 300px" alt="${x.alt}" loading="lazy" decoding="async" width="480" height="270"><div class="in"><span class="cat-label">${x.cat}</span><h3>${x.title}</h3>${withP && x.excerpt ? `<p>${x.excerpt}</p>` : ''}<div class="meta"><time datetime="${x.time[0]}">${x.time[1]}</time></div></div></a></article>`;
-// head preload for the first (LCP) image: phone picture on phones, the srcset on bigger screens (matches the <picture>).
-export function lcpPreload(file, big) {
-  return `<link id="lcp-preload" rel="preload" as="image" href="${phoneImg(file)}" media="${PHONE_MQ}" fetchpriority="high"><link id="lcp-preload-big" rel="preload" as="image" href="${big.src}" imagesrcset="${big.srcset}" imagesizes="${big.sizes}" media="(min-width: 601px)" fetchpriority="high">`;
-}
-export function setPreload(html, tag) {
-  const h = html.indexOf('</head>'); if (h < 0) return html;
-  let head = html.slice(0, h).replace(/<link id="lcp-preload(?:-big)?"[^>]*>/g, '');
-  return head + tag + html.slice(h);
-}
+const leadHtml = (x) => `<article class="lead-story"><a href="/post/${x.slug}"><img src="${mediaFit(x.file, 800, 800)}" alt="${x.alt}" width="800" height="450" fetchpriority="high" decoding="async"><span class="cat-label">${x.cat}</span><h2>${x.title}</h2><p>${x.excerpt}</p></a><div class="meta"><time datetime="${x.time[0]}">${x.time[1]}</time></div></article>`;
+const sideHtml = (x) => `<a class="side-item" href="/post/${x.slug}"><img src="${mediaFit(x.file, 320, 320)}" alt="${x.alt}" loading="lazy" decoding="async" width="320" height="240"><div><span class="cat-label">${x.cat}</span><h3>${x.title}</h3><div class="meta"><time datetime="${x.time[0]}">${x.time[1]}</time></div></div></a>`;
+const cardHtml = (x, withP = true) => `<article class="card"><a href="/post/${x.slug}"><img src="${mediaFit(x.file, 480, 480)}" alt="${x.alt}" loading="lazy" decoding="async" width="480" height="270"><div class="in"><span class="cat-label">${x.cat}</span><h3>${x.title}</h3>${withP && x.excerpt ? `<p>${x.excerpt}</p>` : ''}<div class="meta"><time datetime="${x.time[0]}">${x.time[1]}</time></div></div></a></article>`;
 
 export function updateHome(h, art, feedDesc) {
   const H = parseHome(h);
@@ -105,11 +95,10 @@ export function updateHome(h, art, feedDesc) {
   const moved = sides.pop(); // last side item drops into the grid
   if (!moved.excerpt) moved.excerpt = feedDesc[moved.slug] || '';
   const cards = [cardHtml(moved), ...H.cards.slice(0, H.cards.length - 1)];
-  const lead = leadHtml(newItem) + `<aside class="side-list" aria-label="اہم خبریں">${sides.map((x, i) => sideHtml(x, i)).join('')}</aside>`;
+  const lead = leadHtml(newItem) + `<aside class="side-list" aria-label="اہم خبریں">${sides.map(sideHtml).join('')}</aside>`;
   const r = H.region;
   let out = h.slice(0, r.la) + lead + h.slice(r.lb, r.ga) + cards.join('') + h.slice(r.gb);
   out = addTicker(out, art);
-  out = setPreload(out, lcpPreload(art.coverFile, { src: mediaFit(art.coverFile, 800, 800), srcset: `${mediaFit(art.coverFile, 680, 680)} 680w, ${mediaFit(art.coverFile, 800, 800)} 800w`, sizes: '(max-width:860px) calc(100vw - 32px), 60vw' }));
   return out;
 }
 export function addTicker(html, art) {
@@ -132,7 +121,7 @@ export function buildPost(tpl, art, home, feedDesc) {
   const oldTitle = (tpl.match(/<h1>([\s\S]*?)<\/h1>/) || [])[1];
   const oldDesc = (tpl.match(/<meta name="description" content="([^"]*)"/) || [])[1];
   const oldImg = (tpl.match(/<meta property="og:image" content="https:\/\/nationframe\.site\/media\/([^"]+)"/) || [])[1];
-  const oldAlt = (tpl.match(/<figure class="cover">(?:<picture>[\s\S]*?)?<img [^>]*alt="([^"]*)"/) || [])[1];
+  const oldAlt = (tpl.match(/<figure class="cover"><img [^>]*alt="([^"]*)"/) || [])[1];
   const oldIso = (tpl.match(/<meta property="article:published_time" content="([^"]+)"/) || [])[1];
   const oldCat = (tpl.match(/"articleSection":"([^"]*)"/) || [])[1];
   if (!oldTitle || !oldDesc || !oldImg || !oldIso || !oldCat) fail('template page fields not found');
@@ -144,7 +133,6 @@ export function buildPost(tpl, art, home, feedDesc) {
   let head = tpl.slice(0, hEnd);
   head = head.split(oldTitle).join(T).split(oldDesc).join(D).split(oldSlug).join(art.slug).split(oldImg).join(art.coverFile).split(oldIso).join(t.iso);
   if (oldAlt) head = head.split(`content="${oldAlt}"`).join(`content="${esc(art.coverAlt)}"`);
-  head = head.replace(/(<meta (?:property|name)="(?:og|twitter):image:alt" content=")[^"]*"/g, `$1${esc(art.coverAlt)}"`);   // 28 Dec: image alt in the head = the cover's Urdu alt
   head = head.replace(/"wordCount":\d+/, `"wordCount":${art.words}`).split(`"articleSection":"${oldCat}"`).join(`"articleSection":"${art.catLabel}"`)
     .split(`"name":"${oldCat}","item":"https://nationframe.site/news.html?category=${oldCatSlug}"`).join(`"name":"${art.catLabel}","item":"https://nationframe.site/news.html?category=${art.category}"`);
   // body
@@ -153,7 +141,7 @@ export function buildPost(tpl, art, home, feedDesc) {
   const aA = rest.indexOf('<article id="article"'), aB = rest.indexOf('</article>', aA) + '</article>'.length;
   const mA = rest.indexOf('<!--more-news-->'), mB = rest.indexOf('<!--/more-news-->');
   if (aA < 0 || mA < aB || mB < mA) fail('template page layout not recognised');
-  const articleHtml = `<article id="article" class="article" data-prerendered="1"><a class="cat-label" href="/news.html?category=${art.category}">${art.catLabel}</a><h1>${T}</h1><div class="meta"><time datetime="${t.iso}">${t.urDateTime}</time></div><figure class="cover"><picture><source media="${PHONE_MQ}" srcset="${phoneImg(art.coverFile)}"><img src="${mediaFitQ(art.coverFile, 1200, 1800, 82)}" srcset="${mediaFitQ(art.coverFile, 800, 1200, 80)} 800w, ${mediaFitQ(art.coverFile, 1200, 1800, 82)} 1200w" sizes="(max-width: 860px) 100vw, 1200px" alt="${esc(art.coverAlt)}" width="800" height="${art.coverW && art.coverH ? Math.round(800 * art.coverH / art.coverW) : 533}" loading="eager" fetchpriority="high" decoding="async"></picture></figure><div class="body" id="body">${art.bodyHtml}</div></article>`;
+  const articleHtml = `<article id="article" class="article" data-prerendered="1"><a class="cat-label" href="/news.html?category=${art.category}">${art.catLabel}</a><h1>${T}</h1><div class="meta"><time datetime="${t.iso}">${t.urDateTime}</time></div><figure class="cover"><img srcset="${mediaFitQ(art.coverFile, 800, 1200, 80)} 800w, ${mediaFitQ(art.coverFile, 1200, 1800, 82)} 1200w" sizes="(max-width: 860px) 100vw, 1200px" decoding="async" src="${mediaFitQ(art.coverFile, 1200, 1800, 82)}" alt="${esc(art.coverAlt)}" width="800" height="${art.coverW && art.coverH ? Math.round(800 * art.coverH / art.coverW) : 533}" fetchpriority="high"></figure><div class="body" id="body">${art.bodyHtml}</div></article>`;
   const all = [home.lead, ...home.sides, ...home.cardItems];
   const prev = home.lead;
   const related = all.filter((x) => x.cat === art.catLabel).slice(0, 4);
@@ -161,13 +149,30 @@ export function buildPost(tpl, art, home, feedDesc) {
   const latest = all.slice(0, 5).map((x) => `<li><a href="/post/${x.slug}"><span>${x.title}</span><time datetime="${x.time[0]}">${x.time[1]}</time></a></li>`).join('');
   const more = `<!--more-news--><div id="more-news" class="more-news" data-prerendered="1"><nav class="post-nav" aria-label="پچھلی اور اگلی خبر"><a class="pn prev" href="/post/${prev.slug}"><img src="${mediaFit(prev.file, 200, 200)}" alt="" loading="lazy" decoding="async" width="84" height="56"><span class="pn-txt"><span class="pn-label"><span class="arr">&rarr;</span> پچھلی خبر</span><span class="pn-title">${prev.title}</span></span></a></nav><section class="related"><h2 class="section-title">متعلقہ خبریں</h2><div class="related-grid">${rel}</div></section><section class="latest-mini"><h2 class="section-title">تازہ ترین خبریں</h2><ul class="latest-list">${latest}</ul></section></div>`;
   rest = rest.slice(0, aA) + articleHtml + rest.slice(aB, mA) + more + rest.slice(mB);
-  const page = setPreload(head + rest, lcpPreload(art.coverFile, { src: mediaFitQ(art.coverFile, 1200, 1800, 82), srcset: `${mediaFitQ(art.coverFile, 800, 1200, 80)} 800w, ${mediaFitQ(art.coverFile, 1200, 1800, 82)} 1200w`, sizes: '(max-width: 860px) 100vw, 1200px' }));
+  const page = head + rest;
   // the old article may be linked as "previous news", but never in the head or the article itself
   const core = head + rest.slice(0, rest.indexOf('<!--more-news-->')).replace(/<!--nf:ticker-->[\s\S]*?<!--\/nf:ticker-->/, '');
   if (core.includes(oldSlug)) fail('old slug still inside new page head/article');
   if (core.includes(oldTitle)) fail('old title still inside new page head/article');
   if (!page.includes(`<link rel="canonical" href="${SITE}/post/${art.slug}">`)) fail('canonical not set');
   return page;
+}
+
+// ---- update an existing article page (mode=update) -----------------------------
+export function updatePost(page, art) {
+  const bA = page.indexOf('<div class="body" id="body">'); const bB = bA < 0 ? -1 : page.indexOf('</div></article>', bA);
+  if (bA < 0 || bB < 0) fail('article body not found on the live page');
+  const oldBody = page.slice(bA + '<div class="body" id="body">'.length, bB);
+  let out = page.slice(0, bA) + '<div class="body" id="body">' + art.bodyHtml + page.slice(bB);
+  out = out.replace(/"wordCount":\d+/, `"wordCount":${art.words}`);
+  const oldDesc = (page.match(/<meta name="description" content="([^"]*)"/) || [])[1];
+  if (oldDesc && art.excerpt && oldDesc !== esc(art.excerpt)) out = out.split(`content="${oldDesc}"`).join(`content="${esc(art.excerpt)}"`).split(`"description":"${oldDesc}"`).join(`"description":"${esc(art.excerpt)}"`);
+  return { page: out, oldDesc: oldDesc || '', changed: oldBody !== art.bodyHtml };
+}
+export function liveBody(page) { const a = page.indexOf('<div class="body" id="body">'); const b = a < 0 ? -1 : page.indexOf('</div></article>', a); return a < 0 || b < 0 ? '' : page.slice(a + '<div class="body" id="body">'.length, b); }
+export function replaceExcerpt(src, oldDesc, art) {
+  if (!oldDesc || !art.excerpt || oldDesc === esc(art.excerpt)) return src;
+  return src.split(oldDesc).join(esc(art.excerpt));
 }
 
 // ---- xml files --------------------------------------------------------------
@@ -226,7 +231,9 @@ export async function main() {
     if (L.status !== 200 || !L.data.files) fail('file list failed: ' + L.status);
     const list = L.data.files.filter((f) => f.path !== 'wix.config.json');
     step(`site has ${list.length} files (revision ${L.data.revision})`);
-    if (list.some((f) => f.path === `post/${art.slug}/index.html`)) fail('an article with this slug already exists');
+    const exists = list.some((f) => f.path === `post/${art.slug}/index.html`);
+    if (!UPDATE && exists) fail('an article with this slug already exists');
+    if (UPDATE && !exists) fail('update: the live article post/' + art.slug + ' was not found (nothing changed)');
 
     // 2. full copy of the current site
     const zip = path.join(WORK, 'current.zip'), dir = path.join(WORK, 'site');
@@ -239,6 +246,14 @@ export async function main() {
     step('downloaded full copy, every file matches the live list');
     const rd = (p) => fs.readFileSync(path.join(dir, p), 'utf8');
 
+    let changed;
+    if (UPDATE) {
+      const up = updatePost(rd(`post/${art.slug}/index.html`), art);
+      if (!up.changed && !up.oldDesc) fail('update: nothing to change');
+      changed = { [`post/${art.slug}/index.html`]: up.page };
+      for (const p of ['index.html', 'feed.xml', 'news.html']) { if (!fs.existsSync(path.join(dir, p))) continue; const src = rd(p); const nx = replaceExcerpt(src, up.oldDesc, art); if (nx !== src) changed[p] = nx; }
+      step('update: body ' + (up.changed ? 'replaced' : 'same') + ', files: ' + Object.keys(changed).join(', '));
+    } else {
     // 3. cover image
     if (!art.coverFile) { if (!art.coverUrl) fail('no cover image'); art.coverFile = MODE === 'live' ? await importCover(art.coverUrl, art.coverAlt) : '502a78_dryrun00000000000000000000000~mv2.jpg'; }
     if (!/^[\w-]+~mv2\.(jpe?g|png|webp)$/i.test(art.coverFile)) fail('cover file id looks wrong: ' + art.coverFile);
@@ -250,7 +265,7 @@ export async function main() {
     for (const m of feedSrc.matchAll(/<link>https:\/\/nationframe\.site\/post\/([^<]+)<\/link>[\s\S]*?<description>([\s\S]*?)<\/description>/g)) feedDesc[m[1]] = m[2];
     const tplPath = `post/${home.lead.slug}/index.html`;
     if (!fs.existsSync(path.join(dir, tplPath))) fail('template page missing: ' + tplPath);
-    const changed = {
+    changed = {
       [`post/${art.slug}/index.html`]: buildPost(rd(tplPath), art, home, feedDesc),
       'index.html': updateHome(homeSrc, art, feedDesc),
       'feed.xml': updateFeed(feedSrc, art),
@@ -258,6 +273,7 @@ export async function main() {
       'sitemap-site.xml': updateSiteSitemap(rd('sitemap-site.xml'), art),
       'sitemap-index.xml': updateIndexSitemap(rd('sitemap-index.xml'), art),
     };
+    }
     // 5. safety checks
     for (const [p, s] of Object.entries(changed)) {
       const before = fs.existsSync(path.join(dir, p)) ? fs.statSync(path.join(dir, p)).size : 0;
@@ -267,7 +283,7 @@ export async function main() {
       if (p.endsWith('.html') && !/<\/html>\s*$/.test(s)) fail(p + ' is cut off');
       report.steps.push(`${p}: ${before} -> ${after} bytes`);
     }
-    for (const k of ['adsense', 'google-site-verification', 'nf:ticker', 'nf:lead', 'nf:latest', 'nf:wx', 'nf:jobs']) if (homeSrc.includes(k) && !changed['index.html'].includes(k)) fail('homepage lost ' + k);
+    for (const k of ['adsense', 'google-site-verification', 'nf:ticker', 'nf:lead', 'nf:latest', 'nf:wx', 'nf:jobs']) if (!UPDATE && homeSrc.includes(k) && !changed['index.html'].includes(k)) fail('homepage lost ' + k);
     fs.mkdirSync(path.join(OUT, 'changed'), { recursive: true });
     for (const [p, s] of Object.entries(changed)) { const f = path.join(OUT, 'changed', p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); }
     for (const [p, s] of Object.entries(changed)) { const f = path.join(dir, p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); }
@@ -276,7 +292,7 @@ export async function main() {
     if (lost.length) fail('files would be lost: ' + lost.length);
     step(`ready: ${allPaths.length} files (was ${list.length}), nothing removed`);
 
-    if (MODE !== 'live') { report.ok = true; step('dry run: nothing was sent to the website'); return; }
+    if (MODE !== 'live' && MODE !== 'update') { report.ok = true; step('dry run: nothing was sent to the website'); return; }
 
     // 6. upload the full set (merge done above)
     const cfg = allPaths.map((p) => `form = "files=@${path.join(dir, p).replace(/"/g, '\\"')};filename=${p.replace(/"/g, '\\"')}"`).join('\n');
@@ -287,8 +303,8 @@ export async function main() {
     step('uploaded to Wix');
     // 7. check the live page
     let live = false;
-    for (let i = 0; i < 18 && !live; i++) { await new Promise((r) => setTimeout(r, 10000)); const r = await fetch(report.url + '?v=' + Date.now()); const t = r.status === 200 ? await r.text() : ''; live = t.includes(esc(art.title).slice(0, 40)); }
-    if (!live) fail('uploaded, but the article page did not open within 3 minutes');
+    for (let i = 0; i < 18 && !live; i++) { await new Promise((r) => setTimeout(r, 10000)); const r = await fetch(report.url + '?v=' + Date.now()); const t = r.status === 200 ? await r.text() : ''; live = t.includes(esc(art.title).slice(0, 40)) && (!UPDATE || liveBody(t) === art.bodyHtml); }
+    if (!live) fail(UPDATE ? 'uploaded, but the corrected text did not show on the live page within 3 minutes' : 'uploaded, but the article page did not open within 3 minutes');
     const L2 = await wix('GET', `https://www.wixapis.com/headless-business-setup/v1/headless-business/${SITE_ID}/files`);
     const n2 = (L2.data.files || []).length; if (n2 < list.length) fail(`after upload the site has fewer files (${n2} < ${list.length})`);
     step('live page opens; site now has ' + n2 + ' files');
