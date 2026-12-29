@@ -2,7 +2,8 @@
 # Framo WhatsApp voice reply (rendervoice, 29 Dec 2026). Run by .github/workflows/wa-voice.yml.
 # 1) GET textUrl (Bearer RENDERER_KEY) -> {text, voice, rate, lang}
 # 2) edge-tts (ur-PK-AsadNeural by default) -> mp3 (temporary only)
-# 3) ffmpeg -> OGG container + Opus codec, mono, 48 kHz, 32 kb/s, -application voip (WhatsApp green voice-note bubble)
+# 3) ffmpeg -> OGG container + Opus codec, mono, 48 kHz, 48 kb/s (spec bitrate, never below 32k), -application voip,
+#    light high-pass + loudness normalisation for a clear voice (bufnames item 11; plain encode if the filter fails)
 # 4) ffprobe check (ogg / opus / 1 channel / 48000 Hz), then POST the bytes to callbackUrl as audio/ogg
 # Any failure -> POST {"status":"failed","error":...} as JSON; Framo then sends NO voice note (never MP3, never Google speech).
 # env: SPEC_B64, RENDERER_KEY, FRAMO_HOSTS (optional extra allowed hosts, comma separated), FFMPEG, FFPROBE
@@ -56,10 +57,15 @@ def fail(cb, why):
     sys.exit(2)
 
 
+_URL = re.compile(r'https?://\S+|www\.\S+|\S+@\S+\.\S+', re.I)
+_EMOJI = re.compile('[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D\u20E3]')
+
+
 def clean(t):
     t = _CTRL.sub('', str(t or ''))
+    t = _URL.sub(' ', t); t = _EMOJI.sub(' ', t); t = re.sub('<[^>]{0,300}>', ' ', t)
     t = t.replace('&', ' اور ' if re.search('[\u0600-\u06ff]', t) else ' and ').replace('<', ' ').replace('>', ' ')
-    t = re.sub('[\u2022|*_#~`]+', ' ', t)
+    t = re.sub('[\u2022|*_#~`\\[\\]{}\\\\^=+]+', ' ', t)
     return re.sub('\\s+', ' ', t).strip()
 
 
@@ -85,7 +91,8 @@ def main():
         _, body = http(tu, timeout=30); spec = json.loads(body)
     except Exception as e:
         fail(cb, 'text not read: ' + str(e)[:150])
-    text = clean(spec.get('text', '')); voice = spec.get('voice') or 'ur-PK-AsadNeural'; rate = spec.get('rate') or '-4%'
+    text = clean(spec.get('text', '')); voice = spec.get('voice') or 'ur-PK-AsadNeural'; rate = spec.get('rate') or '+10%'; pitch = spec.get('pitch') or '+2Hz'; volume = spec.get('volume') or '+10%'
+    br = str(spec.get('bitrate') or '48k'); br = br if re.fullmatch(r'(3[2-9]|[4-9]\d|1[0-2]\d)k', br) else '48k'   # >= 32k (low bitrate sounds muddy)   # bufnames 29 Dec: more energy (was -4%, flat)
     if len(text) < 2: fail(cb, 'empty text')
     try:
         import edge_tts
@@ -95,7 +102,7 @@ def main():
     for k in range(TRIES):
         try:
             async def go():
-                await edge_tts.Communicate(text, voice, rate=rate).save(mp3)
+                await edge_tts.Communicate(text, voice, rate=rate, pitch=pitch, volume=volume).save(mp3)
             asyncio.run(asyncio.wait_for(go(), timeout=35))
             if os.path.exists(mp3) and os.path.getsize(mp3) > 2000: break
             last = 'empty audio'
@@ -106,8 +113,12 @@ def main():
         fail(cb, 'edge-tts: ' + last)
     # WhatsApp voice-note bubble: OGG container + Opus, mono, 48 kHz (never MP3)
     try:
-        subprocess.run([FF, '-v', 'error', '-y', '-i', mp3, '-vn', '-map_metadata', '-1', '-c:a', 'libopus', '-b:a', '32k', '-ac', '1', '-ar', '48000',
-                        '-application', 'voip', '-f', 'ogg', ogg], check=True, timeout=90)
+        enc = ['-c:a', 'libopus', '-b:a', br, '-ac', '1', '-ar', '48000', '-application', 'voip', '-f', 'ogg', ogg]
+        try:
+            subprocess.run([FF, '-v', 'error', '-y', '-i', mp3, '-vn', '-map_metadata', '-1', '-af', 'highpass=f=70,loudnorm=I=-16:TP=-1.5:LRA=11'] + enc, check=True, timeout=90)
+        except Exception as e1:
+            print('filtered encode failed, plain encode:', str(e1)[:120], flush=True)
+            subprocess.run([FF, '-v', 'error', '-y', '-i', mp3, '-vn', '-map_metadata', '-1'] + enc, check=True, timeout=90)
     except Exception as e:
         fail(cb, 'ffmpeg opus: ' + str(e)[:150])
     p = probe(ogg); print('probe', p, flush=True)
