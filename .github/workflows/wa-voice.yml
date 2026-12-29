@@ -1,0 +1,48 @@
+name: wa-voice
+# rendervoice 29 Dec 2026: one WhatsApp voice reply in the Edge Asad voice (ur-PK-AsadNeural). Framo's Worker can't reach
+# Edge TTS (HTTP 403 from Cloudflare), so it dispatches this small job. Output is ALWAYS OGG container + Opus, mono, 48 kHz
+# (WhatsApp shows it as a green recorded voice note); never MP3. The input holds only the job id + Framo URLs (public log);
+# the text is read from Framo with RENDERER_KEY and the audio is posted back to Framo's callback with the same key.
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: base64 job JSON (jobId, textUrl, callbackUrl)
+        required: true
+concurrency:
+  group: wa-voice-${{ github.run_id }}
+permissions:
+  contents: read
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            templates/lib/wa_voice.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/cache@v4
+        with:
+          path: ~/ffstatic
+          key: ffmpeg-static-amd64-v1
+      - name: ffmpeg (libopus) + edge-tts
+        timeout-minutes: 4
+        continue-on-error: true
+        run: |
+          mkdir -p ~/ffstatic
+          if [ ! -x ~/ffstatic/ffmpeg ] && ! (command -v ffmpeg > /dev/null && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libopus); then
+            curl -fsSL --retry 3 --retry-delay 3 -m 120 -o /tmp/ff.tar.xz https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz \
+              && mkdir -p /tmp/ffs && tar -xJf /tmp/ff.tar.xz -C /tmp/ffs --strip-components=1 && cp /tmp/ffs/ffmpeg /tmp/ffs/ffprobe ~/ffstatic/ \
+              || (timeout 150 sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update -qq && timeout 150 sudo apt-get install -y -qq ffmpeg > /dev/null) || true
+          fi
+          [ -x ~/ffstatic/ffmpeg ] && echo "$HOME/ffstatic" >> $GITHUB_PATH
+          python3 -m pip install -q --user --break-system-packages -U "edge-tts>=7.3.1" || python3 -m pip install -q --user -U "edge-tts>=7.3.1" || true
+      - name: speak + send back
+        timeout-minutes: 3
+        run: timeout 170 python3 templates/lib/wa_voice.py
+        env:
+          SPEC_B64: ${{ inputs.job }}
+          RENDERER_KEY: ${{ secrets.RENDERER_KEY }}
+          FRAMO_HOSTS: ${{ vars.FRAMO_HOSTS }}
