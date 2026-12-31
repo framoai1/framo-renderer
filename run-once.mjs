@@ -42,6 +42,6 @@ try {
   let previewUrl;
   const png = out.replace(/\.mp4$/, '.png');
   if (fs.existsSync(png)) { const pr = await post(job.uploadUrl + (job.uploadUrl.includes('?') ? '&' : '?') + 'kind=preview', fs.readFileSync(png), 'image/png', 60e3); if (pr && pr.ok) previewUrl = (await pr.json().catch(() => ({}))).url; }
-  await status({ status: 'done', progress: 100, resultUrl: j.url, ...(previewUrl ? { previewUrl } : {}), ...(job.spec && job.spec.template ? { template: job.spec.template } : {}), ...(extra.mediaNote ? { mediaNote: extra.mediaNote } : {}), ...(extra.voiceNote ? { voiceNote: extra.voiceNote } : {}), ...(extra.clipLog ? { clipLog: extra.clipLog } : {}) });
+  await status({ status: 'done', progress: 100, resultUrl: j.url, ...(previewUrl ? { previewUrl } : {}), ...(job.spec && job.spec.template ? { template: job.spec.template } : {}), ...(extra.mediaNote ? { mediaNote: extra.mediaNote } : {}), ...(extra.voiceNote ? { voiceNote: extra.voiceNote } : {}), ...(extra.clipLog ? { clipLog: extra.clipLog } : {}), ...(extra.clipSource ? { clipSource: extra.clipSource, clipTier: extra.clipTier || '' } : {}) });
 } catch (e) { console.log('failed', e.message); await status({ status: 'failed', progress: 0, error: String(e.message || e).slice(0, 300) }); clearTimeout(HARD); process.exit(1); }
 clearTimeout(HARD); process.exit(0);
