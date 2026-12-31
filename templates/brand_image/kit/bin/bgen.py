@@ -16,7 +16,7 @@ img='<img id=ph src="'+u+'" style="'+c.get('img','inset:0;width:100%;height:100%
 soft='<div class=o style="background:#0e7490;opacity:.28;mix-blend-mode:soft-light"></div>'
 assert img in t and soft in t
 # stage 8: loop line (back to the hook)
-loop=('<div class=ctr data-g=8 style="top:850px"><div style="font:800 30px Montserrat;letter-spacing:8px;color:%s;margin-bottom:22px">NOW YOU KNOW</div>'%CY+''.join('<div class=fit data-w=1040 style="font:900 70px/1.15 Montserrat">%s</div>'%x for x in LOOP)+'</div>')
+loop=('<div class=ctr data-g=8 style="top:850px"><div style="font:800 30px Montserrat;letter-spacing:8px;color:%s;margin-bottom:22px">Now You Know</div>'%CY+''.join('<div class=fit data-w=1040 style="font:900 70px/1.15 Montserrat">%s</div>'%x for x in LOOP)+'</div>')
 t=t.replace('<div class=ctr data-g=7 style="top:800px">','<div class=ctr data-g=7 data-h=8 style="top:800px">')
 assert 'data-g=7 data-h=8' in t
 t=t.replace('</div><script>',loop+'</div><script>',1) if False else t

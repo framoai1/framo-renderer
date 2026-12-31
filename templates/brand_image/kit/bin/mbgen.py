@@ -15,7 +15,7 @@ def word(px):
     return '<b style="font:900 %dpx Montserrat;letter-spacing:-1px;color:#fff;white-space:nowrap">Mind<span style=color:%s>Bond</span></b>'%(px,CY)
 exec(open(spec).read())
 c.update(id=PID,pos='50% 0%',handle='@MindBond',foot='Follow For Daily Deep Quotes')
-c.setdefault('pill','DEEP QUOTE'); c.setdefault('fl1','NEW DEEP QUOTES DAILY')
+c.setdefault('pill','Deep Quote'); c.setdefault('fl1','New Deep Quotes Daily')
 U='https://images.pexels.com/photos/%s/pexels-photo-%s.jpeg'%(PID,PID)
 c['ptop']=0; c['img']='inset:0;width:100%;height:100%;'  # Dec 24: MB keeps its own full-bleed layout (mkmv_fl2 MV default is WL-style)
 t=card(c,src=U)

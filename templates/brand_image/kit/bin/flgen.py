@@ -9,7 +9,7 @@ os.chdir(KIT+'/design')
 exec(src)
 S='<span style=color:%s>'%CY;E='</span>'
 exec(open(spec).read())
-c.setdefault('handle','@FactLoop'); c.setdefault('fl1','NEW FACTS DAILY')
+c.setdefault('handle','@FactLoop'); c.setdefault('fl1','New Facts Daily')
 open(d+'/card.html','w').write(card(c))
 ms=open(KIT+'/design/mksheet.py').read()
 exec(ms.replace("src,dst=sys.argv[1],sys.argv[2]","src,dst='%s/card.html','%s/sheet'"%(d,d)))
