@@ -62,7 +62,7 @@ def card(c,src=None):
     '<div style="top:674px;left:0;right:0;display:flex;justify-content:center"><div style="display:flex;align-items:center;gap:18px;font:900 58px Montserrat;letter-spacing:3px;color:%s;background:%s;padding:20px 46px;border-radius:24px;transform:rotate(-2deg);box-shadow:0 0 0 6px #fff,0 18px 50px rgba(255,138,31,.55)">'%(NAVY,OR)+
     '<svg width=60 height=54 viewBox="0 0 24 22"><path fill=%s d="M12 21C5 15 1 11 1 6.5A5.5 5.5 0 0 1 12 4a5.5 5.5 0 0 1 11 2.5C23 11 19 15 12 21z"/></svg>%s</div></div>'%(NAVY,c['badge'])+
     # stage 1: question
-    '<div class=ctr data-g=1 data-h=3 style="top:830px"><div style="font:800 30px Montserrat;letter-spacing:8px;color:%s;margin-bottom:18px">QUICK QUESTION</div>'%CY+
+    '<div class=ctr data-g=1 data-h=3 style="top:830px"><div style="font:800 30px Montserrat;letter-spacing:8px;color:%s;margin-bottom:18px">Quick Question</div>'%CY+
     ''.join('<div class=fit data-w=1040 style="font:900 78px/1.12 Montserrat">%s</div>'%x for x in c['q'])+'</div>'
     # stage 2: answer
     '<div data-g=2 data-h=3 style="top:1062px;left:70px;width:1140px;min-height:236px;display:flex;align-items:center;justify-content:center;gap:40px">'+
@@ -105,7 +105,7 @@ def u2(t):  # same data-URL loader format as MV build/mv_N.u2
     Z=base64.b64encode(gzip.compress(t.encode(),9,mtime=0)).decode()
     js="(async()=>{const b=atob('%s');const u=Uint8Array.from(b,c=>c.charCodeAt(0));const s=new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'));const t=await new Response(s).text();document.open();document.write(t);document.close()})()"%Z
     return 'data:text/html;charset=utf-8,'+urllib.parse.quote('<script>'+js+'</script>',safe="()=>{};,'.:/")
-c=dict(k='mv_fl_2',n=1,id='34193854',pos='50% 8%',pill='LOVE TIP',badge='REAL LOVE',fl1='NEW LOVE TIPS DAILY',
+c=dict(k='mv_fl_2',n=1,id='34193854',pos='50% 8%',pill='Love Tip',badge='Real Love',fl1='New Love Tips Daily',
   q=['Do You Know What','Real Love Needs?'],ans='',answ='Effort!',ans2='Every Single Day.',
   head='Real Love Is <span style=color:%s>Built Daily</span>'%CY,
   r1=('&#9829;','Choose Each Other','Even On The Hard Days'),r2=('&#9829;','Listen To Understand','Not Just To Reply'),

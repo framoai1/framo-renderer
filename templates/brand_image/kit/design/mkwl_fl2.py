@@ -62,7 +62,7 @@ def card(c,src=None):
     '<div style="top:674px;left:0;right:0;display:flex;justify-content:center"><div style="display:flex;align-items:center;gap:18px;font:900 58px Montserrat;letter-spacing:3px;color:%s;background:%s;padding:20px 46px;border-radius:24px;transform:rotate(-2deg);box-shadow:0 0 0 6px #fff,0 18px 50px rgba(255,138,31,.55)">'%(NAVY,OR)+
     '%s%s</div></div>'%(c.get('bicon','<svg width=60 height=54 viewBox="0 0 24 22"><path fill=%s d="M12 21C5 15 1 11 1 6.5A5.5 5.5 0 0 1 12 4a5.5 5.5 0 0 1 11 2.5C23 11 19 15 12 21z"/></svg>'%NAVY),c['badge'])+
     # stage 1: question
-    '<div class=ctr data-g=1 data-h=3 style="top:830px"><div style="font:800 30px Montserrat;letter-spacing:8px;color:%s;margin-bottom:18px">QUICK QUESTION</div>'%CY+
+    '<div class=ctr data-g=1 data-h=3 style="top:830px"><div style="font:800 30px Montserrat;letter-spacing:8px;color:%s;margin-bottom:18px">Quick Question</div>'%CY+
     ''.join('<div class=fit data-w=1040 style="font:900 78px/1.12 Montserrat">%s</div>'%x for x in c['q'])+'</div>'
     # stage 2: answer
     '<div data-g=2 data-h=3 style="top:1062px;left:70px;width:1140px;min-height:236px;display:flex;align-items:center;justify-content:center;gap:40px">'+
@@ -95,7 +95,7 @@ def u2(t):  # same data-URL loader format as MV build/mv_N.u2
     return 'data:text/html;charset=utf-8,'+urllib.parse.quote('<script>'+js+'</script>',safe="()=>{};,'.:/")
 c=dict(k='wl_fl_1',n=1,id='3778610',pos='50% 28%',img='top:0;left:0;width:1280px;height:880px;-webkit-mask-image:linear-gradient(#000 78%,transparent);',
   bicon='<svg width=58 height=58 viewBox="0 0 24 24" fill="none" stroke="#061427" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>',
-  pill='MONEY TIP',badge='WEALTH MINDSET',fl1='NEW MONEY TIPS DAILY',
+  pill='Money Tip',badge='Wealth Mindset',fl1='New Money Tips Daily',
   q=['What Do The Rich','Buy First?'],ans='',answ='Assets!',ans2='The Luxuries Come Later.',
   head='Wealth Is <span style=color:%s>Built Quietly</span>'%GOLD,
   r1=('1','Pay Yourself First','Before You Pay Anyone Else'),r2=('2','Let Your Money Work','Even While You Sleep'),

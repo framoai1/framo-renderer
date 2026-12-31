@@ -60,15 +60,12 @@ def card(c,src=None):
     '<div style="top:674px;left:0;right:0;display:flex;justify-content:center"><div style="display:flex;align-items:center;gap:18px;font:900 58px Montserrat;letter-spacing:3px;color:%s;background:%s;padding:20px 46px;border-radius:24px;transform:rotate(-2deg);box-shadow:0 0 0 6px #fff,0 18px 50px rgba(255,138,31,.55)">'%(NAVY,OR)+
     '<svg width=52 height=60 viewBox="0 0 26 30"><path fill=%s d="M13 0a10 10 0 0 0-6 18c1 1 2 2 2 4h8c0-2 1-3 2-4A10 10 0 0 0 13 0zM9 24h8v2H9zm1 3h6l-1 3h-4z"/></svg>DID YOU KNOW?</div></div>'%NAVY+
     # stage 1: question
-    '<div class=ctr data-g=1 data-h=3 style="top:830px"><div style="font:800 30px Montserrat;letter-spacing:8px;color:%s;margin-bottom:18px">QUICK QUESTION</div>'%CY+
+    '<div class=ctr data-g=1 data-h=3 style="top:830px"><div style="font:800 30px Montserrat;letter-spacing:8px;color:%s;margin-bottom:18px">Quick Question</div>'%CY+
     ''.join('<div class=fit data-w=1040 style="font:900 78px/1.12 Montserrat">%s</div>'%x for x in c['q'])+'</div>'
     # stage 2: answer
-    # 29 Dec photofix (owner: FL #43 showed a big EMPTY blue circle that also overlapped the question): the round slot is
-    # drawn only when it holds something (a number / short word in c['ans']); otherwise it is left out and the answer gets
-    # the full width, the same rule MV / WL / MB already use. min-height keeps the answer row clear of the question.
-    '<div data-g=2 data-h=3 style="top:1062px;left:70px;width:1140px;min-height:236px;display:flex;align-items:center;justify-content:center;gap:40px">'+
-    ('' if str(c.get('ans','')).strip() in ('','LOGO','NONE') else '<div style="width:236px;height:236px;flex:none;border-radius:50%%;background:linear-gradient(135deg,%s,#0891b2);display:flex;align-items:center;justify-content:center;font:900 200px/1 Montserrat;color:%s;box-shadow:0 0 0 10px rgba(34,211,238,.22),0 20px 50px rgba(0,0,0,.45)">%s</div>'%(CY,NAVY,c['ans']))+
-    '<div class=fit data-w=%d style="font:900 132px Montserrat;color:%s;transform:rotate(-3deg)">%s</div></div>'%((1040 if str(c.get('ans','')).strip() in ('','LOGO','NONE') else 820),OR,c['answ'])+
+    '<div data-g=2 data-h=3 style="top:1062px;left:70px;width:1140px;display:flex;align-items:center;justify-content:center;gap:40px">'
+    '<div style="width:236px;height:236px;border-radius:50%%;background:linear-gradient(135deg,%s,#0891b2);display:flex;align-items:center;justify-content:center;font:900 200px/1 Montserrat;color:%s;box-shadow:0 0 0 10px rgba(34,211,238,.22),0 20px 50px rgba(0,0,0,.45)">%s</div>'%(CY,NAVY,c['ans'])+
+    '<div class=fit data-w=820 style="font:900 132px Montserrat;color:%s;transform:rotate(-3deg)">%s</div></div>'%(OR,c['answ'])+
     '<div class=ctr data-g=2 data-h=3 style="top:1318px"><div style="font:800 44px Montserrat;color:%s">%s</div></div>'%(ICE,c['ans2'])+
     # stage 3..6: explanation
     '<div class=ctr data-g=3 data-h=7 style="top:806px"><div class=fit data-w=1040 style="font:900 66px Montserrat">%s</div></div>'%c['head']+
@@ -76,7 +73,7 @@ def card(c,src=None):
     '<div class=row data-g=4 data-h=7 style="top:1070px"><div class=bub style="background:%s">%s</div><div class="rt fit" data-w=840>%s<br><i>%s</i></div></div>'%((OR,)+c['r2'])+
     '<div data-g=5 data-h=7 style="top:1220px;left:120px;width:1040px;display:flex;justify-content:center;transform:rotate(-1.5deg)"><div class=fit data-w=1040 style="box-sizing:border-box;width:1040px;text-align:center;font:900 64px Montserrat;padding:20px 24px;border-radius:26px;background:linear-gradient(90deg,#1d4ed8,#0ea5e9 60%%,%s);box-shadow:0 14px 40px rgba(14,165,233,.45)">%s</div></div>'%(CY,c['hi'])+
     '<div class=ctr data-g=6 data-h=7 style="top:1352px"><div class=fit data-w=1040 style="font:800 42px Montserrat;color:%s">%s</div></div>'%(ICE,c['last'])+
-    '<div class=ctr data-g=7 style="top:800px"><div style="font:800 30px Montserrat;letter-spacing:8px;color:%s;margin-bottom:14px">%s</div><div style="font:900 100px/1.05 Montserrat">Please <span style=color:%s>Follow</span> Us</div>'%(CY,c.get('fl1','NEW FACTS DAILY'),OR)+
+    '<div class=ctr data-g=7 style="top:800px"><div style="font:800 30px Montserrat;letter-spacing:8px;color:%s;margin-bottom:14px">%s</div><div style="font:900 100px/1.05 Montserrat">Please <span style=color:%s>Follow</span> Us</div>'%(CY,c.get('fl1','New Facts Daily'),OR)+
     '<div style="margin-top:58px;display:flex;gap:46px">'+ICONS+'</div><div style="margin-top:46px;font:800 46px Montserrat;color:%s">%s</div></div>'%(ICE,c.get('handle','@FactLoop'))+
     # footer
     '<div style="top:1452px;left:70px;width:1140px;display:flex;gap:12px">'+seg+'</div>'
