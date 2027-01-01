@@ -258,14 +258,26 @@ def draw_text(E, layer, t0, t1, e, a, W, H, box_default=None):
             k += 1
     return (x, top, w, total_h)
 
+# ---------------------------------------------------------------- whole-video timeline
+def timeline(scenes):
+    """tds[i] = transition after scene i, gst[i] = scene i's start on the whole video, TT = whole video length."""
+    tds = [0.0 if (i == len(scenes) - 1 or TRANS[sc['transition']] is None) else min(0.6, sc['dur'] / 4) for i, sc in enumerate(scenes)]
+    g, gst = 0.0, []
+    for i, sc in enumerate(scenes): gst.append(g); g += sc['dur'] - tds[i]
+    return tds, gst, g + tds[-1]
+
 # ---------------------------------------------------------------- per-scene ASS
-def scene_events(E, sc, S, W, H, files):
+def scene_events(E, sc, S, W, H, files, prog=None):
+    # prog = (this scene's start on the whole video's timeline, whole video length): the progress bar is ONE bar for
+    # the whole video (1 Jan 2027, owner: it must never reset / restart per scene, and is full exactly at the end)
     d = sc['dur']; end = S + d - 0.02; overlays = []
     for i, e in enumerate(sc['elements']):
         a = fix_anim(e, d); t0 = S + a['at']; L = 2 + i * 3; typ = e['type']
         if typ == 'progress':
             yy = num(e.get('y'), 0.985, 0, 1) * H; hh = num(e.get('h'), 0.008, 0.002, 0.05) * H
-            E.add(L, S, end, f"\\an4\\pos(0,{yy:.1f})\\bord0\\shad0\\1c{ass_c(e.get('color') or '#f5c542')}\\fscx0\\t(0,{int(d * 1000)},\\fscx100)\\p1", rr(W, hh, 0) + '{\\p0}')
+            g0, TT = prog if prog else (0.0, d)
+            a0 = 100.0 * min(1.0, g0 / TT); a1 = 100.0 * min(1.0, (g0 + d) / TT)   # same global clock in every scene
+            E.add(L, S, S + d, f"\\an4\\pos(0,{yy:.1f})\\bord0\\shad0\\1c{ass_c(e.get('color') or '#f5c542')}\\fscx{a0:.3f}\\t(0,{int(d * 1000)},\\fscx{a1:.3f})\\p1", rr(W, hh, 0) + '{\\p0}')
             continue
         x, y = num(e.get('x'), 0.1, -0.2, 1) * W, num(e.get('y'), 0.1, -0.2, 1) * H
         w, h = num(e.get('w'), 0.3, 0.005, 1.2) * W, num(e.get('h'), 0.1, 0.002, 1.2) * H
@@ -386,9 +398,9 @@ def main():
         print('CUSTOM_PREVIEW_OK', png, 'scene', k + 1, 't', round(t, 2)); return
     # timeline: scene i starts at S_i; a transition of td seconds overlaps the end of scene i with the start of i+1
     clips, starts, S = [], [], 0.0
-    tds = [0.0 if (i == len(scenes) - 1 or TRANS[sc['transition']] is None) else min(0.6, sc['dur'] / 4) for i, sc in enumerate(scenes)]
+    tds, gst, TT = timeline(scenes)
     for i, sc in enumerate(scenes):
-        starts.append(S); E = Ev(); ov = scene_events(E, sc, 0.0, W, H, files); cf = f"{WORK}/s{i}.mp4"; af = f"{WORK}/s{i}.ass"; ass_file(E, W, H, af)
+        starts.append(S); E = Ev(); ov = scene_events(E, sc, 0.0, W, H, files, prog=(gst[i], TT)); cf = f"{WORK}/s{i}.mp4"; af = f"{WORK}/s{i}.ass"; ass_file(E, W, H, af)
         scene_clip(sc, i, W, H, files, ov, cf, sc['dur'], ass=af); clips.append(cf); S += sc['dur'] - tds[i]
     total = S + tds[-1]
     if len(clips) == 1: base = clips[0]
