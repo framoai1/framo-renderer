@@ -156,7 +156,7 @@ def stroke(pts,w):
   return poly(A+Bp[::-1])
 n=int(END*30)
 for k in range(n):
-  t0=k/30; Ls=PER*min(1,(k+1)/(30*(END-0.3)))
+  t0=k/30; Ls=PER*min(1.0,k/float(max(1,n-1)))   # 1 Jan 2027: one way only, 0 at the first frame, the whole border red exactly on the last frame
   if Ls<2: continue
   pts=path_pts(Ls)
   shape(t0,t0+1/30,PROG,stroke(pts,24),layer=1,extra='\\1a&HB0&\\blur8')
