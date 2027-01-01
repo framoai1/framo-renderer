@@ -101,38 +101,40 @@ def path_pts(off, step=3.0):
     lineseg(x0, y1 - r, x0, y0 + r); arc(x0 + r, y0 + r, math.pi, 1.5 * math.pi)
     pts.append(pts[0])
     return pts
-# build matching outer/inner by normalised index
-def resample(pts, n):
-    d = [0]
-    for i in range(1, len(pts)): d.append(d[-1] + math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]))
-    T = d[-1]; out = []; j = 0
-    for k in range(n + 1):
-        s = T * k / n
-        while j < len(d) - 2 and d[j + 1] < s: j += 1
-        seg = d[j + 1] - d[j] or 1; u = (s - d[j]) / seg
-        out.append((pts[j][0] + (pts[j + 1][0] - pts[j][0]) * u, pts[j][1] + (pts[j + 1][1] - pts[j][1]) * u))
-    return out
-NP = 1100
-OUT_S = resample(path_pts(0), NP); IN_S = resample(path_pts(7), NP)
-GO = resample(path_pts(-5), NP); GI = resample(path_pts(16), NP)
+# 1 Jan 2027 (owner): the red line is ONE continuous progress over the whole review - it starts at 0 on the first frame,
+# grows a little every frame in one direction only (never resets, never restarts, never goes back) and closes the whole
+# border exactly on the last frame of the review (END). Before it jumped 1/NS at each slide change and then stood still.
+# The border path is kept as corner vertices (straight edges = 2 points) so one frame's band stays small.
+def verts(off):
+    x0, y0, x1, y1 = PX + off, PY + off, PX + PW - off, PY + PH - off; r = max(1, PR - off); out = []
+    def arc(cx, cy, a0, a1, n=8):
+        for k in range(n + 1): an = a0 + (a1 - a0) * k / n; out.append((cx + r * math.cos(an), cy + r * math.sin(an)))
+    out.append((x0 + r, y0)); out.append((x1 - r, y0)); arc(x1 - r, y0 + r, -math.pi / 2, 0)
+    out.append((x1, y1 - r)); arc(x1 - r, y1 - r, 0, math.pi / 2)
+    out.append((x0 + r, y1)); arc(x0 + r, y1 - r, math.pi / 2, math.pi)
+    out.append((x0, y0 + r)); arc(x0 + r, y0 + r, math.pi, 1.5 * math.pi)
+    d = [0.0]
+    for i in range(1, len(out)): d.append(d[-1] + math.hypot(out[i][0] - out[i - 1][0], out[i][1] - out[i - 1][1]))
+    return out, d
+def cut(V, frac):
+    pts, d = V; s = d[-1] * max(0.0, min(1.0, frac)); res = [pts[0]]
+    for i in range(1, len(pts)):
+        if d[i] <= s: res.append(pts[i]); continue
+        u = (s - d[i - 1]) / ((d[i] - d[i - 1]) or 1); res.append((pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * u, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * u)); break
+    return res
+OUT_V = verts(0); IN_V = verts(7); GO_V = verts(-5); GI_V = verts(16)
 def band(frac, A, Bn):
-    k = max(2, int(round(NP * frac)))
-    o = A[:k + 1]; i = Bn[:k + 1][::-1]
-    pts = o + i
+    pts = cut(A, frac) + cut(Bn, frac)[::-1]
     return 'm %s %s l ' % (f(pts[0][0]), f(pts[0][1])) + ' '.join('%s %s' % (f(x), f(y)) for x, y in pts[1:])
 def prog(a, b, frac):
     if frac <= 0: return
-    shape(a, b, PROG, band(frac, GO, GI), layer=6, extra='\\1a&H90&\\blur7')
-    shape(a, b, PROG, band(frac, OUT_S, IN_S), layer=7)
-ANIM = 0.6; FPS = 30
-for i in range(NS):
-    a = starts[i]; b = a + SL[i][2]
-    f0 = i / NS; f1 = (i + 1) / NS
-    nfr = int(ANIM * FPS)
-    for k in range(nfr):
-        u = (k + 1) / nfr; e = 1 - (1 - u) ** 2
-        prog(a + k / FPS, a + (k + 1) / FPS, f0 + (f1 - f0) * e)
-    prog(a + nfr / FPS, b, f1)
+    shape(a, b, PROG, band(frac, GO_V, GI_V), layer=6, extra='\\1a&H90&\\blur7')
+    shape(a, b, PROG, band(frac, OUT_V, IN_V), layer=7)
+FPS = 30
+def progress(k, nfr): return min(1.0, k / float(max(1, nfr - 1)))   # frame k of nfr: 0 at the first, 1.0 at the last
+NFR = int(round(END * FPS))
+for k in range(NFR):
+    prog(k / FPS, (k + 1) / FPS, progress(k, NFR))
 
 # ---------------- header pill + divider (whole video incl. outro) ----------------
 pw = FB.width(PHONE_SHORT, 31); PWD = pw + 56; px = 1019 - PWD
