@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 # Nation Frame reel - FINAL design (NF Reel Final Design Kit, 23 Dec 2026 EAEU, Dec 17 settings, nfkit18 border).
 # Exact port of the approved builders: gen/mkreel.py + gen/meas.py (text layout), nfkit18/scripts/build4.sh
-# (main + end card), dec16_4/mkaudio.py (news bed + card SFX) and apply_border.sh (red progress border, FOLLOW=0).
+# (main + end card), dec16_4/mkaudio.py (news bed + card SFX) and apply_border.sh (red progress border: plain edge at the start, red line grows one way to the last frame).
 # Only the paths changed (everything is read from ./assets and ../fonts) and the clip step is automatic.
 #
 # usage: python3 build.py job.json out.mp4
 # job.json = {
 #   "nf": {"tag": "پاکستان | موسم",
 #          "intro": [[["ملک بھر میں", false], ["بارش اور برفباری", true]], [["سے", false], ["سردی", true], ["بڑھ گئی", false]]],
-#          "cards": [[[seg, gold], ...] x4]},          # exactly 4 cards, every card = a news fact (owner rule 23 Dec)
+#          "cards": [[[seg, gold], ...] x4],           # exactly 4 cards, every card = one complete news sentence (full detail)
+#          "cardBreaks": [k1, k2, k3, k4]},           # words on line 1 of each card (2 lines, black text on yellow strips)
 #   "clipFiles": ["/abs/src1.mp4", ...],               # real related news video(s), already downloaded (muted here)
 #   "clipSegs": [{"file":0,"start":33,"end":36,"crop":"crop=1298:1080:280:0"}, ...]   # optional exact cut list
 #   "imageFiles": [...]                                 # only if no clip could be found (fallback, slow zoom)
@@ -86,19 +87,44 @@ dots = [l for l in dl if '1314' in l]
 ct = [(7.53, 12.27), (12.53, 17.27), (17.53, 22.27), (22.53, 27.0)]
 cards = [[(clean(s), bool(g)) for s, g in card if clean(s)] for card in cfg['cards']][:4]
 assert len(cards) == 4 and len(intro) == 2, 'nf reel needs 2 intro lines and 4 cards'
+# 1 Jan 2027 (owner approved as perfect): every card shows the FULL news detail in TWO lines of black text, each line on
+# its own yellow strip below the video box, so a viewer gets as much of the story as possible in 30 s. The worker sends
+# the card as one complete sentence plus nf.cardBreaks[i] = how many words go on line 1 (a natural Urdu break); without
+# it the split is made here (balanced, line 2 never opens with a postposition / conjunction).
+YL = GD; BK = '&H00000000&'
+BIDI = re.compile('[\u200e\u200f\u202a-\u202e\u2066-\u2069]')
+NOSTART = set('کے کی کا میں سے نے کو پر تک اور جبکہ کہ یا'.split())
+def card_words(segs): return [w for w in BIDI.sub(' ', ' '.join(s for s, _ in segs)).split() if w]
+def card_split(words, k=None):
+    n = len(words)
+    if n < 2: return [words, []]
+    if not isinstance(k, int) or not 1 <= k < n:
+        best = None
+        for j in range(1, n):
+            sc = abs(j - (n - j)) + (20 if words[j] in NOSTART else 0)
+            if best is None or sc < best[0]: best = (sc, j)
+        k = best[1]
+    return [words[:k], words[k:]]
+def rtl(t): return '\u202b' + t + '\u202c' if re.search('[0-9\u06f0-\u06f9]', t) else t
+breaks = cfg.get('cardBreaks') or []
+CARD_Y = [1105.0, 1235.0]; STRIP_H = 118; MAXW = 900
+card_lines = []
 for i, segs in enumerate(cards):
     t0, t1 = ct[i]; fad = '\\fad(370,230)' if i < 3 else '\\fad(370,0)'
-    cfs = 150; csc = 115
+    lines = [' '.join(x) for x in card_split(card_words(segs), breaks[i] if i < len(breaks) else None) if x]
+    card_lines.append(lines)
+    cfs = 128; csc = 100
+    def widths(fs_, sc_): return [measure(rtl(l), fs_, sc_) for l in lines]
     while True:
-        res, tot = layout(segs, cfs, csc, 34, 18)
-        if tot <= 860 or csc <= 90: break
-        csc -= 5
-    if tot > 860:   # still too long at the narrowest approved scale: shrink the size (nfsub 27 Dec: the red bar stays inside the photo frame width, never near the screen edge)
-        while tot > 860 and cfs > 90: cfs -= 5; res, tot = layout(segs, cfs, csc, 34, 18)
-    for s, g, w, ic, cx, cy, h in res:
-        if g: E.append(shp(2, t0, t1, GD, rr(ic - w / 2 - 18, 1112, w + 36, 133, 6), fad))   # 34 px clear gap to the next word
-        E.append(txt(3, t0, t1, ic - cx, 1193.0, cfs, NV if g else WH, fad, csc, s))
-    E.append(shp(1, t0, t1, RD, rr(540 - tot / 2 - 24, 1094, tot + 48, 170, 10), fad))
+        ms = widths(cfs, csc)
+        if max(m[1] - m[0] for m in ms) <= MAXW - 60 or (csc <= 85 and cfs <= 76): break
+        if csc > 85: csc -= 5
+        else: cfs -= 4
+    for li, (l, m) in enumerate(zip(lines, ms)):
+        w = m[1] - m[0]; cx = (m[0] + m[1]) / 2 - 1500; cy = (m[2] + m[3]) / 2 - 500
+        y = CARD_Y[li] if len(lines) == 2 else (CARD_Y[0] + CARD_Y[1]) / 2
+        E.append(shp(1, t0, t1, YL, rr(540 - w / 2 - 30, y - STRIP_H / 2, w + 60, STRIP_H, 10), fad))   # yellow strip
+        E.append(txt(3, t0, t1, 540 - cx, y - cy, cfs, BK, fad, csc, rtl(l)))                           # black text, centred on it
     for dline in [l for l in dots if T(ct[i][0]) in l]: E.append(dline)
 open(W + '/main.ass', 'w', encoding='utf-8').write('\n'.join(hdr).rstrip('\n') + '\n' + '\n'.join(E) + '\n')
 e = exend.replace('دنیا | سیاست', tag); el = e.split('\n')
@@ -202,13 +228,17 @@ ff('-i', A + '/NF_news_bed.wav', '-i', A + '/NF_sfx_card.wav', '-filter_complex'
 ff('-i', W + '/main.mp4', '-i', W + '/end.mp4', '-i', W + '/audio.wav', '-filter_complex', "[0][1]concat=n=2:v=1[v];[2]atrim=0:30,asetpts=PTS-STARTPTS,apad=whole_dur=30[a]",
    '-map', '[v]', '-map', '[a]', '-t', '30', '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', '-colorspace', 'smpte170m', '-c:a', 'aac', '-b:a', '160k', W + '/pre.mp4')
 
-# ---------------------------------------------------------------- red progress border (nfkit18 apply_border.sh, FOLLOW=0)
-# ring_main.mkv = gen_border.py output (START=16 ARRIVE=809 XF=0, lossless), ring_end.png = ring_end_full.rgba
-MX, MY, EX, EY, ARRIVE = 76, 138, 206, 276, 809
-ff('-i', W + '/pre.mp4', '-i', A + '/ring_main.mkv', '-loop', '1', '-i', A + '/ring_end.png', '-filter_complex',
-   f"[0:v]format=yuv444p[m0];[m0][1:v]overlay={MX}:{MY}:eof_action=pass:enable='lte(n,{ARRIVE})'[m1];[m1][2:v]overlay={EX}:{EY}:enable='gte(n,{ARRIVE+1})',format=yuv420p[out]",
-   '-map', '[out]', '-map', '0:a?', '-c:a', 'copy', '-frames:v', '900', '-c:v', 'libx264', '-preset', os.environ.get('NF_PRESET', 'medium'), '-profile:v', 'high', '-pix_fmt', 'yuv420p',
+# ---------------------------------------------------------------- red progress border (1 Jan 2027, owner)
+# The box edge starts PLAIN (light, not red); the red line grows in ONE direction only, continuously across the whole
+# reel (main box, then the same progress continues on the end-card box), never resets / restarts / goes back, and the
+# whole edge is red exactly on the last frame (frame 899). assets/gen_border.py makes both layers:
+#   ring_main.mkv = frames 0..809 around the main clip, ring_end.mkv = frames 810..899 around the end-card clip.
+# The end layer is shifted to start at frame 810 (27 s) so its first frame lines up with the end card.
+MX, MY, EX, EY, SPLIT, TOTAL = 76, 138, 206, 276, 810, 900
+ff('-i', W + '/pre.mp4', '-i', A + '/ring_main.mkv', '-i', A + '/ring_end.mkv', '-filter_complex',
+   f"[0:v]format=yuv444p[m0];[2:v]setpts=PTS-STARTPTS+{SPLIT}/(30*TB)[re];[m0][1:v]overlay={MX}:{MY}:eof_action=pass:enable='lt(n,{SPLIT})'[m1];[m1][re]overlay={EX}:{EY}:eof_action=repeat:enable='gte(n,{SPLIT})',format=yuv420p[out]",
+   '-map', '[out]', '-map', '0:a?', '-c:a', 'copy', '-frames:v', str(TOTAL), '-c:v', 'libx264', '-preset', os.environ.get('NF_PRESET', 'medium'), '-profile:v', 'high', '-pix_fmt', 'yuv420p',
    '-b:v', '5500k', '-minrate', '5500k', '-maxrate', '5500k', '-bufsize', '11000k', '-x264-params', 'nal-hrd=cbr', '-g', '60',
    '-colorspace', 'smpte170m', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-movflags', '+faststart', OUT)
 if os.environ.get('KEEP') != '1': shutil.rmtree(W, ignore_errors=True)
-print('NF_REEL_OK', OUT, 'intro_fs', fs, 'segs', len(segs))
+print('NF_REEL_OK', OUT, 'intro_fs', fs, 'segs', len(segs), 'card_lines', json.dumps(card_lines, ensure_ascii=False))
