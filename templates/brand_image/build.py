@@ -70,7 +70,7 @@ env = dict(os.environ, KIT=KIT, FF=shutil.which(FF) or FF, FP=shutil.which(FP) o
 subprocess.run(['python3', gen, spec, W + '/sheet'], check=True, env=env, cwd=W)
 t = open(html, encoding='utf-8').read()
 # Framo: no series numbers unless asked ("LOVE TIP #39" -> "LOVE TIP")
-if not job.get('showNumber'): t = re.sub(r'(>[A-Z][A-Z &]*?) #\d+(</div>)', r'\1\2', t)
+if not job.get('showNumber'): t = re.sub(r'(>[A-Za-z][A-Za-z &]*?) #\d+(</div>)', r'\1\2', t)
 # topic photo given as a file: embed it in place of the Pexels link
 pf = job.get('photoFile')
 if pf and os.path.exists(pf):
