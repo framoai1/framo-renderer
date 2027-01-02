@@ -1,0 +1,42 @@
+name: myco-brand-jan2
+on:
+  push:
+    branches: [myco-jan2-brand]
+  workflow_dispatch:
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core > /dev/null
+          mkdir -p ~/.local/share/fonts && (cp templates/fonts/*.ttf ~/.local/share/fonts/ 2>/dev/null || true); (cp fonts/*.ttf fonts/*.otf ~/.local/share/fonts/ 2>/dev/null || true); fc-cache -f > /dev/null || true
+          which google-chrome || which chromium || true
+      - run: |
+          mkdir -p out
+          cat > out/mv.json <<'JOBEOF'
+          {"brand": "mv", "series": 52, "showNumber": false, "requirePhoto": true, "photoId": "8524961", "photoPos": "50% 30%", "text": {"question": ["What Makes Your Partner", "Feel Believed In?"], "answer": "Cheering Their Dreams!", "answer2": "Back Their Goals Out Loud.", "heading": ["Be Their", "Biggest Fan"], "tip1": ["Ask About Their Goals", "And Really Listen"], "tip2": ["Celebrate Small Wins", "Not Just Big Ones"], "highlight": "Belief Helps Love Grow.", "last": "Be The First To Cheer For Them.", "badge": "Dream Support"}}
+          JOBEOF
+          cat > out/wl.json <<'JOBEOF'
+          {"brand": "wl", "series": 50, "showNumber": false, "requirePhoto": true, "photoId": "11391951", "photoPos": "50% 50%", "text": {"question": ["Why Do Small Fees", "Matter So Much?"], "answer": "They Compound Too!", "answer2": "Fees Grow Just Like Your Money.", "heading": ["Keep Your", "Fees Low"], "tip1": ["Check The Expense Ratio", "Before You Invest"], "tip2": ["Pick Low-Cost Index Funds", "Over Pricey Ones"], "highlight": "Every 1% Fee Counts.", "last": "Small Fees Today Cost Big Tomorrow.", "badge": "Low Fees"}}
+          JOBEOF
+          cat > out/fl.json <<'JOBEOF'
+          {"brand": "fl", "series": 48, "showNumber": false, "requirePhoto": true, "photoId": "7176849", "photoPos": "50% 40%", "text": {"question": ["How Do Honeybees", "Share Directions?"], "answer": "By Dancing!", "answer2": "It Is Called The Waggle Dance.", "heading": ["The Dance Shows", "Where Food Is"], "tip1": ["Its Angle Shows The", "Direction From The Sun"], "tip2": ["A Longer Waggle Means", "The Food Is Farther"], "highlight": "Bees Map Flowers With Dance!", "last": "This Discovery Won A Nobel Prize In 1973."}}
+          JOBEOF
+          for b in mv wl fl; do
+            for i in 1 2 3; do
+              python3 templates/brand_image/build.py out/$b.json out/$b.mp4 && break
+              echo "retry $b $i"; sleep 5
+            done
+            ffprobe -v error -show_entries format=duration:stream=width,height,r_frame_rate -of compact out/$b.mp4 || true
+          done
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: myco-jan2-videos
+          path: out/*.mp4
+          retention-days: 3
