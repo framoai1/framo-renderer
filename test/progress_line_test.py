@@ -59,8 +59,10 @@ if shutil.which('ffprobe'):
 
 # ---------------------------------------------------------------- NF reel cards: 2 lines, black text on yellow strips
 check('NF cards: 2 lines per card, black text (&H00000000&) on yellow strips (design gold), one strip per line',
-      "YL = GD; BK = '&H00000000&'" in src and 'CARD_Y = [1105.0, 1235.0]' in src and 'rr(540 - w / 2 - 30, y - STRIP_H / 2, w + 60, STRIP_H, 10)' in src
+      "YL = GD; BK = '&H00000000&'" in src and 'S1_BOTTOM = 1211; S2_TOP = 1238' in src and 'rr(540 - w / 2 - PADX, tops[li], w + 2 * PADX, sh, 10)' in src
       and "cfg.get('cardBreaks')" in src and "E.append(shp(1, t0, t1, RD, rr(540 - tot / 2 - 24, 1094" not in src)
+check('NF cards: 1 Jan text size - bold Nastaliq fs 150-182 at 105-113%, never shrunk below fs 150 (2 Jan owner: text too small)',
+      'CARD_FS_MAX, CARD_FS_MIN, CARD_SC_MAX, CARD_SC_MIN, CARD_SC_FLOOR = 182, 150, 113, 105, 92' in src and "fad + '\\\\b1'" in src and 'cfs -= 4' not in src)
 ns = {}
 m = re.search(r"NOSTART = .*?\ndef card_words.*?\ndef card_split\(.*?\n    return \[words\[:k\], words\[k:\]\]\n", src, re.S)
 exec('import re\nBIDI = re.compile("[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]")\n' + m.group(0), ns)
