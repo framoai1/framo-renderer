@@ -28,11 +28,12 @@ def ff(*a, **k): return subprocess.run([FF, '-v', 'error', '-y', *a], check=True
 # ---------------------------------------------------------------- text measure (gen/meas.py)
 HDR = open(A + '/example_main.ass', encoding='utf-8').read().split('[Events]')[0] + '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
 _cache = {}
-def measure(txt, fs, scx=100):
-    k = (txt, fs, scx)
+BOLD_TAG = '\\b1'
+def measure(txt, fs, scx=100, bold=False):
+    k = (txt, fs, scx, bold); bt = BOLD_TAG if bold else ''
     if k in _cache: return _cache[k]
     m = W + '/m.ass'
-    open(m, 'w', encoding='utf-8').write(HDR.replace('PlayResX: 1080', 'PlayResX: 3000').replace('PlayResY: 1920', 'PlayResY: 1000') + f"Dialogue: 0,0:00:00.00,0:00:01.00,U,,0,0,0,,{{\\an5\\fs{fs}\\fscx{scx}\\pos(1500,500)}}{txt}\n")
+    open(m, 'w', encoding='utf-8').write(HDR.replace('PlayResX: 1080', 'PlayResX: 3000').replace('PlayResY: 1920', 'PlayResY: 1000') + f"Dialogue: 0,0:00:00.00,0:00:01.00,U,,0,0,0,,{{\\an5\\fs{fs}\\fscx{scx}{bt}\\pos(1500,500)}}{txt}\n")
     raw = subprocess.run([FF, '-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=3000x1000:d=0.1', '-vf', f'ass={m}:fontsdir={FONTS},format=gray', '-frames:v', '1', '-f', 'rawvideo', '-'], capture_output=True).stdout
     Wd = 3000; xs = []; ys = []
     for y in range(0, 1000):
@@ -107,25 +108,57 @@ def card_split(words, k=None):
     return [words[:k], words[k:]]
 def rtl(t): return '\u202b' + t + '\u202c' if re.search('[0-9\u06f0-\u06f9]', t) else t
 breaks = cfg.get('cardBreaks') or []
-CARD_Y = [1105.0, 1235.0]; STRIP_H = 118; MAXW = 900
-card_lines = []
+# 2 Jan 2027 (owner: "لکھائی آپ نے بہت چھوٹی کی ہے" - match the 1 Jan reel): the card text is the SAME SIZE as the owner-approved
+# 1 Jan reel ("NF Reel NEW FINAL Design - Full Detail Subtitles (1 Jan 2027)"), measured from its frames:
+#   Noto Nastaliq Urdu BOLD (wght 700), font size 150-182 at 110-113% width (the 1 Jan cards measured fs 156-182 / 113%),
+#   ink up to ~975 px wide, strips hugging the text (24 px each side, at most 1008 px = 36 px from the screen edge),
+#   strip height = tallest line + 6 px (never under 130), line-1 strip ends at y 1211, line-2 strip starts at y 1238,
+#   page dots moved down to y 1407 under the strips.
+# The chunk18 port (1 Jan) had drawn the cards at fs 128 regular weight with a 840 px limit and then SHRANK long lines to
+# fs ~76-100 (today's reel: ink 53-89 px high vs 107-148 px on 1 Jan). The size now never drops below CARD_FS_MIN: a long
+# card is first re-broken into two balanced lines, and only if a line still cannot fit at the floor is it drawn at the
+# floor with a narrower width (never smaller type) and NF_CARD_TOO_LONG is printed so the worker shortens the wording.
+CARD_FS_MAX, CARD_FS_MIN, CARD_SC_MAX, CARD_SC_MIN, CARD_SC_FLOOR = 182, 150, 113, 105, 92
+INK_MAX = 960; PADX = 24; STRIP_MIN_H = 130; S1_BOTTOM = 1211; S2_TOP = 1238; DOT_DY = 1407 - 1314
+def fit(lines_):
+    """largest Jan-1 size (fs, fscx) at which every line fits INK_MAX; None if not even at the floor"""
+    for cfs_ in range(CARD_FS_MAX, CARD_FS_MIN - 1, -4):
+        for csc_ in range(CARD_SC_MAX, CARD_SC_MIN - 1, -4):
+            ms_ = [measure(rtl(l), cfs_, csc_, True) for l in lines_]
+            if max(m[1] - m[0] for m in ms_) <= INK_MAX: return cfs_, csc_, ms_
+    return None
+card_lines = []; card_fit = []; too_long = []
 for i, segs in enumerate(cards):
     t0, t1 = ct[i]; fad = '\\fad(370,230)' if i < 3 else '\\fad(370,0)'
-    lines = [' '.join(x) for x in card_split(card_words(segs), breaks[i] if i < len(breaks) else None) if x]
-    card_lines.append(lines)
-    cfs = 128; csc = 100
-    def widths(fs_, sc_): return [measure(rtl(l), fs_, sc_) for l in lines]
-    while True:
-        ms = widths(cfs, csc)
-        if max(m[1] - m[0] for m in ms) <= MAXW - 60 or (csc <= 85 and cfs <= 76): break
-        if csc > 85: csc -= 5
-        else: cfs -= 4
+    words = card_words(segs)
+    lines = [' '.join(x) for x in card_split(words, breaks[i] if i < len(breaks) else None) if x]
+    got = fit(lines)
+    if got is None and len(words) >= 2:   # re-break: the split whose longer line is narrowest (line 2 never opens with کے / اور ...)
+        best = None
+        for k in range(1, len(words)):
+            if words[k] in NOSTART: continue
+            ls = [' '.join(words[:k]), ' '.join(words[k:])]
+            wmax = max(measure(rtl(l), CARD_FS_MIN, CARD_SC_MIN, True)[1] - measure(rtl(l), CARD_FS_MIN, CARD_SC_MIN, True)[0] for l in ls)
+            if best is None or wmax < best[0]: best = (wmax, ls)
+        if best: lines = best[1]; got = fit(lines)
+    if got is None:   # still too long: keep the floor SIZE, narrow the letters (never smaller type), flag it for the worker
+        cfs = CARD_FS_MIN; csc = CARD_SC_MIN
+        while csc > CARD_SC_FLOOR:
+            ms = [measure(rtl(l), cfs, csc, True) for l in lines]
+            if max(m[1] - m[0] for m in ms) <= INK_MAX + 40: break
+            csc -= 2
+        ms = [measure(rtl(l), cfs, csc, True) for l in lines]; too_long.append(i + 1)
+    else: cfs, csc, ms = got
+    card_lines.append(lines); card_fit.append((cfs, csc))
+    sh = max(STRIP_MIN_H, max(m[3] - m[2] + 1 for m in ms) + 6)
+    tops = [S1_BOTTOM - sh + 1, S2_TOP] if len(lines) == 2 else [(S1_BOTTOM + S2_TOP) / 2 - sh / 2]
     for li, (l, m) in enumerate(zip(lines, ms)):
-        w = m[1] - m[0]; cx = (m[0] + m[1]) / 2 - 1500; cy = (m[2] + m[3]) / 2 - 500
-        y = CARD_Y[li] if len(lines) == 2 else (CARD_Y[0] + CARD_Y[1]) / 2
-        E.append(shp(1, t0, t1, YL, rr(540 - w / 2 - 30, y - STRIP_H / 2, w + 60, STRIP_H, 10), fad))   # yellow strip
-        E.append(txt(3, t0, t1, 540 - cx, y - cy, cfs, BK, fad, csc, rtl(l)))                           # black text, centred on it
-    for dline in [l for l in dots if T(ct[i][0]) in l]: E.append(dline)
+        w = m[1] - m[0]; cx = (m[0] + m[1]) / 2 - 1500; cy = (m[2] + m[3]) / 2 - 500; y = tops[li] + sh / 2
+        E.append(shp(1, t0, t1, YL, rr(540 - w / 2 - PADX, tops[li], w + 2 * PADX, sh, 10), fad))          # yellow strip
+        E.append(txt(3, t0, t1, 540 - cx, y - cy, cfs, BK, fad + '\\b1', csc, rtl(l)))                   # black bold text, centred
+    dy = max(DOT_DY, int(tops[-1] + sh + 16 - 1314))
+    def _dots(l, dy=dy): return re.sub(r'(\d+(?:\.\d+)?) (\d+(?:\.\d+)?)', lambda mm: mm[1] + ' ' + (('%g' % (float(mm[2]) + dy)) if 1300 <= float(mm[2]) <= 1340 else mm[2]), l)
+    for dline in [l for l in dots if T(ct[i][0]) in l]: hd, pth = dline.split('\\p1}', 1); E.append(hd + '\\p1}' + _dots(pth))   # dots under the strips
 open(W + '/main.ass', 'w', encoding='utf-8').write('\n'.join(hdr).rstrip('\n') + '\n' + '\n'.join(E) + '\n')
 e = exend.replace('دنیا | سیاست', tag); el = e.split('\n')
 for j, l in enumerate(el):
@@ -241,4 +274,5 @@ ff('-i', W + '/pre.mp4', '-i', A + '/ring_main.mkv', '-i', A + '/ring_end.mkv', 
    '-b:v', '5500k', '-minrate', '5500k', '-maxrate', '5500k', '-bufsize', '11000k', '-x264-params', 'nal-hrd=cbr', '-g', '60',
    '-colorspace', 'smpte170m', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-movflags', '+faststart', OUT)
 if os.environ.get('KEEP') != '1': shutil.rmtree(W, ignore_errors=True)
-print('NF_REEL_OK', OUT, 'intro_fs', fs, 'segs', len(segs), 'card_lines', json.dumps(card_lines, ensure_ascii=False))
+print('NF_REEL_OK', OUT, 'intro_fs', fs, 'segs', len(segs), 'card_fit', json.dumps(card_fit), 'card_lines', json.dumps(card_lines, ensure_ascii=False))
+if too_long: print('NF_CARD_TOO_LONG', json.dumps(too_long))
