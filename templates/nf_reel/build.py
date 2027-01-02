@@ -172,6 +172,34 @@ open(W + '/end.ass', 'w', encoding='utf-8').write('\n'.join(el))
 def dur(f):
     try: return float(subprocess.run([FP, '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f], capture_output=True, text=True).stdout.strip())
     except Exception: return 0.0
+
+# 2 Jan 2027 (owner): a picture / clip with blurred or plain bands baked in (letterbox bars, blur-padded news photos,
+# phone videos on a blurred background) must not show those bands inside the red border: they are found by row/column
+# detail (edge energy) and cut off, then the media is scaled to FILL the box (crop to fill, never letterboxed).
+def band_crop(f, t=None):
+    try:
+        a = ['-ss', str(t)] if t is not None else []
+        r = subprocess.run([FF, '-v', 'error', *a, '-i', f, '-frames:v', '1', '-vf', 'scale=160:120,format=gray', '-f', 'rawvideo', '-'], capture_output=True)
+        px = r.stdout
+        if len(px) < 160 * 120: return ''
+        Wd, Hd = 160, 120
+        row = [sum(abs(px[y * Wd + x + 1] - 2 * px[y * Wd + x] + px[y * Wd + x - 1]) for x in range(1, Wd - 1)) / Wd for y in range(Hd)]   # 2nd difference: ~0 on blur
+        col = [sum(abs(px[(y + 1) * Wd + x] - 2 * px[y * Wd + x] + px[(y - 1) * Wd + x]) for y in range(1, Hd - 1)) / Hd for x in range(Wd)]
+        def edges(v):
+            m = sorted(v)[len(v) // 2]; lim = max(0.35, m * 0.22); a_ = 0; b_ = len(v)
+            while a_ < len(v) // 3 and v[a_] < lim: a_ += 1
+            while b_ > len(v) * 2 // 3 and v[b_ - 1] < lim: b_ -= 1
+            return a_, b_
+        y0, y1 = edges(row); x0, x1 = edges(col)
+        if y0 < 0.05 * Hd: y0 = 0
+        if Hd - y1 < 0.05 * Hd: y1 = Hd
+        if x0 < 0.05 * Wd: x0 = 0
+        if Wd - x1 < 0.05 * Wd: x1 = Wd
+        if (y0, y1, x0, x1) == (0, Hd, 0, Wd): return ''
+        y0 += 1 if y0 else 0; y1 -= 1 if y1 < Hd else 0; x0 += 1 if x0 else 0; x1 -= 1 if x1 < Wd else 0
+        return f"crop=trunc(iw*{(x1-x0)/Wd:.4f}/2)*2:trunc(ih*{(y1-y0)/Hd:.4f}/2)*2:trunc(iw*{x0/Wd:.4f}):trunc(ih*{y0/Hd:.4f}),"
+    except Exception:
+        return ''
 CLIP = W + '/clip.mp4'; NEED = 30.6
 files = [f for f in job.get('clipFiles') or [] if os.path.exists(f) and dur(f) > 1.5]
 # default logo-safe crop: channel logos/tickers sit in the corners and the bottom strip -> keep the centre 80% x 84%
@@ -191,10 +219,11 @@ elif files:
         if pos[k] + L > ln[k] - 0.3: pos[k] = max(0.0, ln[k] * 0.08)
         if pos[k] + 1.0 > ln[k]: continue
         e_ = min(ln[k] - 0.3, pos[k] + L); segs.append((k, pos[k], e_, DEF_CROP)); tot += e_ - pos[k]; pos[k] = e_ + 0.5
-fc = []
+fc = []; BANDS = {}
 if segs:
     for i, (s, a_, b_, cr) in enumerate(segs):
-        fc.append(f"[{s}:v]trim=start={a_}:end={b_},setpts=PTS-STARTPTS,{cr},{FIT},setsar=1,fps=30[s{i}]")
+        bc = BANDS.setdefault((s, round(a_)), band_crop(files[s], a_ + 0.5)) if cr == DEF_CROP else ''
+        fc.append(f"[{s}:v]trim=start={a_}:end={b_},setpts=PTS-STARTPTS,{bc}{cr},{FIT},setsar=1,fps=30[s{i}]")
     n = len(segs); ins = sum((['-i', f] for f in files), [])
     # shots joined with a 0.25 s dissolve (offsets from the real shot lengths); plain cuts if this ffmpeg refuses it
     xf = list(fc); cur = 's0'; off = 0.0
@@ -220,7 +249,8 @@ else:
              "z='1.14':x='(iw-iw/zoom)*(1-on/{n})':y='(ih-ih/zoom)*0.55'"]
     for i, f in enumerate(imgs):
         fr = int(per * 30) + 1; p = W + f'/im{i}.mp4'; mv = MOVES[i % len(MOVES)].format(n=fr)
-        ff('-loop', '1', '-i', f, '-vf', f"scale=1808:1504:force_original_aspect_ratio=increase,crop=1808:1504,zoompan={mv}:d={fr}:s=904x752:fps=30,setsar=1", '-frames:v', str(fr), '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', '-pix_fmt', 'yuv420p', p)
+        bc = band_crop(f); print('NF_BANDS', os.path.basename(f), bc or 'none')
+        ff('-loop', '1', '-i', f, '-vf', f"{bc}scale=1808:1504:force_original_aspect_ratio=increase,crop=1808:1504,zoompan={mv}:d={fr}:s=904x752:fps=30,setsar=1", '-frames:v', str(fr), '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', '-pix_fmt', 'yuv420p', p)
         parts.append(p)
     try:
         ins = sum((['-i', p] for p in parts), []); xf = []; cur = '0:v'; off = 0.0
